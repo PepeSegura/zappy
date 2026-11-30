@@ -47,6 +47,34 @@ fclean: clean
 re:: fclean
 re:: $(NAME)
 
-.PHONY: all clean fclean re
+# ---------------------------------------------------------------- tests
+TEST_NAME		:= unit_tests
+TEST_DIR		:= tests/unit/
+TEST_BUILD_DIR	:= .objs_tests/
+TEST_SRCS		:= $(shell find $(TEST_DIR) -name '*.cpp')
+TEST_OBJS		:= $(TEST_SRCS:$(TEST_DIR)%.cpp=$(TEST_BUILD_DIR)%.o)
+LIB_OBJS		:= $(filter-out $(BUILD_DIR)main.o,$(OBJS))
+TEST_ENV		:= ASAN_OPTIONS=detect_leaks=0
+
+$(TEST_NAME): $(LIB_OBJS) $(TEST_OBJS)
+	@$(CXX) $(LIB_OBJS) $(TEST_OBJS) $(DEBUG) -o $@ && printf "Linking: $(TEST_NAME)\n"
+
+$(TEST_BUILD_DIR)%.o: $(TEST_DIR)%.cpp
+	@mkdir -p $(dir $@)
+	@$(CXX) $(CPPFLAGS) -Wall -Wextra -std=c++17 $(DEBUG) -c $< -o $@ && printf "Compiling: $(notdir $<)\n"
+
+unit: $(TEST_NAME)
+	-@$(TEST_ENV) ./$(TEST_NAME)
+
+integration: $(NAME)
+	-@python3 tests/integration/test_server.py
+
+test: unit integration
+
+tclean:
+	@$(RM) $(TEST_BUILD_DIR) $(TEST_NAME)
+
+.PHONY: all clean fclean re unit integration test tclean
 
 -include $(DEPS)
+-include $(TEST_OBJS:.o=.d)

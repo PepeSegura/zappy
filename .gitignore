@@ -35,3 +35,7 @@
 .objs
 
 server
+# tests
+unit_tests
+.objs_tests
+__pycache__
