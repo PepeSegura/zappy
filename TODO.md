@@ -76,7 +76,7 @@ Line numbers refer to commit `0c61a12` (`main` at the time of the review).
   - Test: `incantation_at_max_level_is_ko`
 - [ ] Full team: answer the client (e.g. `0` / `ko`) and close, instead of leaving it waiting forever.
   - `srcs/Game/Game.cpp:300` (no `else`), `srcs/Game/Game.cpp:322-327` (answer commented out)
-  - Tests: `handshake_full_team_gets_answer`, `handshake_full_team_gets_an_answer`
+  - Tests: `handshake_team_full_gets_answer`, `handshake_full_team_gets_an_answer`
 - [ ] Disconnected players: free the slot (kill the player or turn it back into an egg) instead of keeping a ghost that keeps eating and executing its queue.
   - `srcs/Game/Game.cpp:212-216`
   - Test: `reconnect_after_disconnect`

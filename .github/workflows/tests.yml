@@ -1,0 +1,72 @@
+name: Tests
+
+# Runs the unit tests and the simulated-client integration tests, then writes a
+# summary of the failures (with the TODO.md item and file/line of each bug) to
+# the run page. The job is red while any test fails.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:        # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Unit + integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          c++ --version | head -1
+          python3 --version
+
+      - name: Build server
+        run: make server
+
+      - name: Build unit tests
+        run: make unit_tests
+
+      - name: Run unit tests
+        id: unit
+        continue-on-error: true          # keep going: the summary step decides the job result
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          mkdir -p test-results
+          ./unit_tests --json test-results/unit.json
+
+      - name: Run integration tests (simulated clients)
+        id: integration
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          mkdir -p test-results
+          python3 -u tests/integration/test_server.py --json test-results/integration.json
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/ci_summary.py \
+            --unit test-results/unit.json \
+            --integration test-results/integration.json \
+            --out test-results/summary.md
+
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: ignore

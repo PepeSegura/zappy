@@ -5,6 +5,7 @@ TCP exactly like AI clients and the graphic client (GFX) would.
 
     python3 tests/integration/test_server.py            # every test
     python3 tests/integration/test_server.py voir       # tests whose name contains "voir"
+    python3 tests/integration/test_server.py --json results.json   # also write a JSON report
 
 Each test runs against a fresh server. After every test the harness also checks
 that the server is still alive and that AddressSanitizer did not report anything.
@@ -12,6 +13,8 @@ Results: PASS / FAIL (bug against the subject or a crash) / WARN (robustness or
 an ambiguous point of the subject).
 """
 
+import argparse
+import json
 import os
 import re
 import select
@@ -780,8 +783,13 @@ def main():
     if not SERVER.exists():
         print(f"{SERVER} not found: run 'make' first")
         return 2
-    flt = sys.argv[1] if len(sys.argv) > 1 else None
+    ap = argparse.ArgumentParser(description="zappy server integration tests")
+    ap.add_argument("filter", nargs="?", help="only run tests whose name contains this text")
+    ap.add_argument("--json", help="write a JSON report to this file")
+    opts = ap.parse_args()
+    flt = opts.filter
     results = {"PASS": [], "FAIL": [], "WARN": []}
+    report = []
     for name, fn, kwargs, start in TESTS:
         if flt and flt not in name:
             continue
@@ -809,6 +817,8 @@ def main():
                 detail = (detail + "\n      " if detail else "") + "sanitizer report:\n" + asan
             srv.stop()
         results[status].append(name)
+        report.append({"name": name, "status": status, "detail": detail,
+                       "seconds": round(time.time() - t0, 2)})
         print(f"[{status}] {name} ({time.time() - t0:.1f}s)")
         if detail:
             for line in detail.splitlines():
@@ -820,6 +830,9 @@ def main():
         print(f"  failed: {n}")
     for n in results["WARN"]:
         print(f"  warning: {n}")
+    if opts.json:
+        with open(opts.json, "w") as f:
+            json.dump({"suite": "integration", "tests": report}, f, indent=1)
     return 1 if results["FAIL"] else 0
 
 

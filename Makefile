@@ -71,10 +71,18 @@ integration: $(NAME)
 
 test: unit integration
 
-tclean:
-	@$(RM) $(TEST_BUILD_DIR) $(TEST_NAME)
+# Same as the GitHub Actions workflow: JSON reports + Markdown summary in test-results/
+ci: $(NAME) $(TEST_NAME)
+	@mkdir -p test-results
+	-@$(TEST_ENV) ./$(TEST_NAME) --json test-results/unit.json
+	-@python3 tests/integration/test_server.py --json test-results/integration.json
+	-@python3 tests/ci_summary.py --unit test-results/unit.json --integration test-results/integration.json --out test-results/summary.md > /dev/null
+	@printf "\nSummary written to test-results/summary.md\n"
 
-.PHONY: all clean fclean re unit integration test tclean
+tclean:
+	@$(RM) $(TEST_BUILD_DIR) $(TEST_NAME) test-results
+
+.PHONY: all clean fclean re unit integration test ci tclean
 
 -include $(DEPS)
 -include $(TEST_OBJS:.o=.d)
