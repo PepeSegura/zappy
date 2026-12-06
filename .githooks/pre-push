@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+#
+# pre-push hook: builds and tests the exact commit being pushed (in a temporary
+# worktree, so uncommitted changes do not matter) and CANCELS the push if it
+# introduces a new bug compared with the known failures in tests/baseline.json.
+#
+# Install once per clone:   make hooks   (git config core.hooksPath .githooks)
+# Skip once:                git push --no-verify
+#                           ZAPPY_SKIP_TESTS=1 git push
+# Report of the last check: test-results/regressions.md
+
+set -u
+
+if [ "${ZAPPY_SKIP_TESTS:-0}" = "1" ]; then
+	echo "pre-push: tests skipped (ZAPPY_SKIP_TESTS=1)"
+	exit 0
+fi
+
+remote="${1:-origin}"
+zero="0000000000000000000000000000000000000000"
+root="$(git rev-parse --show-toplevel)"
+status=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+	[ -z "${local_sha:-}" ] && continue
+	[ "$local_sha" = "$zero" ] && continue            # branch deletion: nothing to test
+
+	if ! git cat-file -e "$local_sha:tests/regression_check.py" 2>/dev/null; then
+		echo "pre-push: $local_ref has no tests/regression_check.py, not checked"
+		continue
+	fi
+
+	tmp="$(mktemp -d)"
+	wt="$tmp/wt"
+	cleanup() { git worktree remove --force "$wt" >/dev/null 2>&1; rm -rf "$tmp"; }
+
+	if ! git worktree add --detach -q "$wt" "$local_sha"; then
+		echo "pre-push: cannot create a worktree for $local_sha"
+		rm -rf "$tmp"; status=1; continue
+	fi
+
+	# Reference baseline: what the remote branch already has; for a new branch, the
+	# last commit already on the remote (parent of the oldest commit being pushed);
+	# else the remote default branch.
+	refs=()
+	if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+		refs+=(--reference-rev "$remote_sha")
+	fi
+	first_new="$(git rev-list "$local_sha" --not --remotes="$remote" 2>/dev/null | tail -n 1)"
+	if [ -n "$first_new" ] && git cat-file -e "$first_new^" 2>/dev/null; then
+		refs+=(--reference-rev "$first_new^")
+	fi
+	default_branch="$(git symbolic-ref -q --short "refs/remotes/$remote/HEAD" 2>/dev/null)"
+	[ -n "$default_branch" ] && refs+=(--reference-rev "$default_branch")
+
+	echo "pre-push: testing ${local_ref#refs/heads/} @ ${local_sha:0:10} (this takes a few minutes)..."
+	start=$(date +%s)
+
+	if ! (cd "$wt" && make server unit_tests) >"$tmp/build.log" 2>&1; then
+		echo "pre-push: BUILD FAILED - push cancelled"
+		tail -n 30 "$tmp/build.log"
+		cleanup; status=1; continue
+	fi
+
+	mkdir -p "$wt/test-results"
+	echo "pre-push:   unit tests..."
+	(cd "$wt" && ASAN_OPTIONS=detect_leaks=0 ./unit_tests --json test-results/unit.json) >"$tmp/unit.log" 2>&1
+	echo "pre-push:   integration tests (simulated clients)..."
+	(cd "$wt" && python3 tests/integration/test_server.py --json test-results/integration.json) >"$tmp/integration.log" 2>&1
+
+	mkdir -p "$root/test-results"
+	report="$root/test-results/regressions.md"
+	(cd "$wt" && python3 tests/regression_check.py \
+		--unit test-results/unit.json --integration test-results/integration.json \
+		"${refs[@]}" --out "$report") >"$tmp/check.log" 2>&1
+	rc=$?
+	cp "$tmp/unit.log" "$tmp/integration.log" "$root/test-results/" 2>/dev/null
+
+	echo "pre-push:   done in $(( $(date +%s) - start ))s"
+	if [ $rc -ne 0 ]; then
+		echo
+		echo "=================== PUSH CANCELLED: new bug(s) ==================="
+		cat "$report" 2>/dev/null || cat "$tmp/check.log"
+		echo "Full report: $report"
+		echo "Logs:        $root/test-results/unit.log, integration.log"
+		echo "To push anyway: git push --no-verify"
+		status=1
+	else
+		grep -E "^# |^## " "$report" | sed 's/^/pre-push:   /'
+	fi
+	cleanup
+done
+
+exit $status

@@ -1,8 +1,16 @@
 name: Tests
 
-# Runs the unit tests and the simulated-client integration tests, then writes a
-# summary of the failures (with the TODO.md item and file/line of each bug) to
-# the run page. The job is red while any test fails.
+# Runs the unit tests and the simulated-client integration tests, writes a
+# summary of every failure (with the TODO.md item and file/line of each bug)
+# and compares the results with the known failures (tests/baseline.json).
+#
+# The job is red only when the push / pull request introduces a NEW bug
+# (a test that used to pass now fails). Known bugs do not turn it red.
+#
+# A push cannot be cancelled from GitHub (the commits are already there when
+# this runs): the local pre-push hook (.githooks/pre-push, `make hooks`) does
+# that. Here, protect the default branch with a ruleset that requires this
+# check, so a red run blocks the merge.
 
 on:
   push:
@@ -25,6 +33,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # full history: needed to read the baseline of the previous commit
 
       - name: Toolchain versions
         run: |
@@ -38,8 +48,7 @@ jobs:
         run: make unit_tests
 
       - name: Run unit tests
-        id: unit
-        continue-on-error: true          # keep going: the summary step decides the job result
+        continue-on-error: true          # keep going: the regression check decides the job result
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: |
@@ -47,7 +56,6 @@ jobs:
           ./unit_tests --json test-results/unit.json
 
       - name: Run integration tests (simulated clients)
-        id: integration
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 15
@@ -55,8 +63,26 @@ jobs:
           mkdir -p test-results
           python3 -u tests/integration/test_server.py --json test-results/integration.json
 
-      - name: Summary
+      - name: Regression check (new bugs?)
         if: ${{ !cancelled() }}
+        env:
+          # push: the commit that was on the branch before; pull request: the base branch
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          refs=()
+          if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            refs+=(--reference-rev "$BEFORE")
+          fi
+          refs+=(--reference-rev "origin/$DEFAULT_BRANCH")
+          python3 tests/regression_check.py \
+            --unit test-results/unit.json \
+            --integration test-results/integration.json \
+            "${refs[@]}" --out test-results/regressions.md
+
+      - name: Summary of all failures
+        if: ${{ !cancelled() }}
+        continue-on-error: true          # known bugs are listed, but do not fail the job
         run: |
           python3 tests/ci_summary.py \
             --unit test-results/unit.json \

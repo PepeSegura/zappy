@@ -79,10 +79,22 @@ ci: $(NAME) $(TEST_NAME)
 	-@python3 tests/ci_summary.py --unit test-results/unit.json --integration test-results/integration.json --out test-results/summary.md > /dev/null
 	@printf "\nSummary written to test-results/summary.md\n"
 
+# Compare with tests/baseline.json: exit 1 if there are new bugs (needs `make ci` first)
+regression:
+	@python3 tests/regression_check.py --unit test-results/unit.json --integration test-results/integration.json --out test-results/regressions.md
+
+# Accept the current failures as the new baseline (after fixing bugs, or to declare a new known bug)
+baseline: ci
+	@python3 tests/regression_check.py --unit test-results/unit.json --integration test-results/integration.json --update-baseline
+
+# Install the pre-push hook that cancels pushes introducing new bugs
+hooks:
+	@git config core.hooksPath .githooks && chmod +x .githooks/pre-push && printf "pre-push hook installed (.githooks/pre-push)\n"
+
 tclean:
 	@$(RM) $(TEST_BUILD_DIR) $(TEST_NAME) test-results
 
-.PHONY: all clean fclean re unit integration test ci tclean
+.PHONY: all clean fclean re unit integration test ci regression baseline hooks tclean
 
 -include $(DEPS)
 -include $(TEST_OBJS:.o=.d)
