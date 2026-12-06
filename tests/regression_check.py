@@ -140,7 +140,13 @@ def main():
     for rev in opts.reference_rev:
         reference = baseline_at_rev(rev)
         if reference is not None:
-            ref_desc, ref_rev = f"`{rev[:12]}`", rev
+            ref_rev = rev
+            try:
+                sha = subprocess.run(["git", "rev-parse", "--short=10", f"{rev}^{{commit}}"], cwd=ROOT,
+                                     capture_output=True, text=True, check=True).stdout.strip()
+            except (subprocess.CalledProcessError, OSError):
+                sha = rev
+            ref_desc = f"commit `{sha}`" + (f" (`{rev}`)" if not sha.startswith(rev[:10]) else "")
             break
     if reference is None:
         reference, ref_desc = current, "the baseline of the commit under test"
