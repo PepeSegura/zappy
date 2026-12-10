@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from report_bugs import BUGS, by_test  # noqa: E402
+from report_bugs import BUGS, by_test, bug_for  # noqa: E402
 import report_history as hist  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -427,7 +427,7 @@ def new_section(new, cur, card_of, bugs_of, have_history):
              '<table class="sum"><tr><th>Test</th><th>Now</th><th>Bug</th><th>Last pass</th></tr>')
     for key, run in sorted(new.items()):
         suite, name = key.split("/", 1)
-        bug = bugs_of.get(name)
+        bug = next((b for b in BUGS if b["id"] == card_of.get(key)), None)   # same bug as its card
         st = cur["status"][key]
         h.append('<tr><td><a href="#%s"><span class="name">%s</span></a> <span class="meta">(%s)</span></td>'
                  '<td><span class="st %s">%s</span></td><td>%s</td><td>%s</td></tr>'
@@ -449,7 +449,7 @@ def build(unit, integ, runs):
     for suite, t in results:
         if t["status"] == "PASS":
             continue
-        bug = bugs_of.get(t["name"])
+        bug = bug_for(t["name"], t.get("detail", ""))   # the failure message picks the bug
         key = bug["id"] if bug else "unknown-%s-%s" % (suite, t["name"])
         groups.setdefault(key, (bug, []))[1].append((suite, t))
 
