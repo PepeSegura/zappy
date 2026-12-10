@@ -4,7 +4,7 @@
 #include <fstream>
 #include <iostream>
 
-// Usage: ./unit_tests [--json FILE] [name-filter]
+// Usage: ./unit_tests [--list] [--json FILE] [name-filter]   (filter = part of the test name)
 
 std::vector<TestCase> &test_registry() {
 	static std::vector<TestCase> registry;
@@ -46,11 +46,20 @@ struct Result {
 int main(int argc, char **argv) {
 	const char *filter = nullptr;
 	const char *json_path = nullptr;
+	bool		list = false;
 	for (int i = 1; i < argc; ++i) {
 		if (!strcmp(argv[i], "--json") && i + 1 < argc)
 			json_path = argv[++i];
+		else if (!strcmp(argv[i], "--list"))
+			list = true;
 		else
 			filter = argv[i];
+	}
+	if (list) { // print the test names (matching the filter) and exit
+		for (auto &tc : test_registry())
+			if (!filter || strstr(tc.name, filter))
+				printf("%s\n", tc.name);
+		return 0;
 	}
 
 	// The server code is very chatty on stdout/stderr: silence it.

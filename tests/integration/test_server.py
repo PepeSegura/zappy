@@ -129,8 +129,8 @@ class Server:
             except OSError:
                 pass
             try:
-                # Ctrl+D only works on a tty: on a pipe poll() reports POLLHUP,
-                # which the server ignores (see test admin_stdin_eof_on_pipe).
+                # stdin is only the admin console on a terminal; otherwise SIGTERM
+                # stops the server cleanly (see test server_stops_cleanly_on_signals).
                 self.proc.wait(timeout=0.3)
             except subprocess.TimeoutExpired:
                 self.proc.terminate()
@@ -594,6 +594,258 @@ def graphic_no_bogus_egg_hatch_for_normal_connections(srv):
           f"GUI got an 'eht' for a normal (non-forked) connection: {[e for e in ev if e.startswith(('eht', 'ebo', 'pnw'))]}")
 
 
+# ---- GFX protocol (protocol-gfx.pdf, RFC 4242 v1.1) -------------------------------
+# Every line the server sends to a monitor must match one of these messages.
+# #n / #e: the '#' is optional (the PDF writes it, most servers send the bare number).
+
+GFX_MESSAGES = {
+    "msz": ("msz X Y", r"msz \d+ \d+"),
+    "bct": ("bct X Y q q q q q q q", r"bct \d+ \d+( \d+){7}"),
+    "tna": ("tna N", r"tna \S+"),
+    "pnw": ("pnw #n X Y O L N", r"pnw #?\d+ \d+ \d+ [1-4] [1-8] \S+"),
+    "ppo": ("ppo #n X Y O", r"ppo #?\d+ \d+ \d+ [1-4]"),
+    "plv": ("plv #n L", r"plv #?\d+ [1-8]"),
+    "pin": ("pin #n X Y q q q q q q q", r"pin #?\d+ \d+ \d+( \d+){7}"),
+    "pex": ("pex #n", r"pex #?\d+"),
+    "pbc": ("pbc #n M", r"pbc #?\d+ .*"),
+    "pic": ("pic X Y L #n #n ...", r"pic \d+ \d+ [1-8]( #?\d+)+"),
+    "pie": ("pie X Y R", r"pie \d+ \d+ [01]"),
+    "pfk": ("pfk #n", r"pfk #?\d+"),
+    "pdr": ("pdr #n i", r"pdr #?\d+ [0-6]"),
+    "pgt": ("pgt #n i", r"pgt #?\d+ [0-6]"),
+    "pdi": ("pdi #n", r"pdi #?\d+"),
+    "enw": ("enw #e #n X Y", r"enw #?\d+ #?\d+ \d+ \d+"),
+    "eht": ("eht #e", r"eht #?\d+"),
+    "ebo": ("ebo #e", r"ebo #?\d+"),
+    "edi": ("edi #e", r"edi #?\d+"),
+    "sgt": ("sgt T", r"sgt \d+"),
+    "seg": ("seg N", r"seg \S+"),
+    "smg": ("smg M", r"smg .*"),
+    "suc": ("suc", r"suc"),
+    "sbp": ("sbp", r"sbp"),
+}
+# position of X and Y in the message (word index), to check they are inside the map
+GFX_XY = {"bct": 1, "pnw": 2, "ppo": 2, "pin": 2, "pic": 1, "pie": 1, "enw": 3}
+GFX_ORIENT = {"N": 1, "E": 2, "S": 3, "W": 4}
+
+
+def gfx_violations(lines, srv):
+    """Lines that are not valid GFX messages (unknown, malformed, coordinates off the map)."""
+    bad = []
+    for line in lines:
+        kind = line.split(" ", 1)[0]
+        if kind not in GFX_MESSAGES:
+            bad.append(f"unknown message {line!r}")
+            continue
+        fmt, pattern = GFX_MESSAGES[kind]
+        if not re.fullmatch(pattern, line):
+            bad.append(f"{line!r} does not match '{fmt}'")
+            continue
+        if kind in GFX_XY:
+            w = line.split()
+            x, y = int(w[GFX_XY[kind]]), int(w[GFX_XY[kind] + 1])
+            if not (0 <= x < srv.width and 0 <= y < srv.height):
+                bad.append(f"{line!r}: X Y outside the {srv.width}x{srv.height} map")
+    return bad
+
+
+def gfx_num(s):
+    return s.lstrip("#")
+
+
+@test(dict(width=6, height=5, teams=("A", "B"), clients=3, freq=100))
+def gfx_every_message_matches_the_protocol(srv):
+    # A short game with every kind of action; everything the monitor receives (welcome,
+    # events and answers to its own requests) must follow the PDF's message formats.
+    g = graphic(srv)
+    lines = g.read_all(0.3)
+    a, b = player(srv, "A"), player(srv, "B")
+    for c, line in ((a, "avance"), (a, "droite"), (a, "gauche"), (a, "voir"), (a, "inventaire"),
+                    (a, "pose nourriture"), (a, "prend nourriture"), (a, "broadcast hi there"),
+                    (b, "fork"), (b, "expulse"), (b, "connect_nbr"), (b, "incantation")):
+        c.sendline(line)
+    lines += g.read_all(1.0)
+    pid = None
+    for l in lines:
+        if l.startswith("pnw "):
+            pid = gfx_num(l.split()[1])
+    for req in ("msz", "bct 0 0", "bct 5 4", "mct", "tna", "sgt", "sst 100", "bct 6 0", "ppo",
+                "nonsense", f"ppo {pid}", f"plv {pid}", f"pin {pid}"):
+        g.sendline(req)
+    lines += g.read_all(0.5)
+    bad = gfx_violations(lines, srv)
+    check(not bad, f"{len(bad)} invalid messages out of {len(lines)}:\n      " + "\n      ".join(bad[:8]))
+    seen = {l.split(" ", 1)[0] for l in lines}
+    missing = [k for k in ("msz", "sgt", "bct", "tna", "pnw", "ppo", "pdr", "pgt", "pin", "pbc", "pfk",
+                           "enw", "suc", "sbp") if k not in seen]
+    check(not missing, f"the monitor never received: {', '.join(missing)}")
+
+
+@test(dict(width=4, height=3, teams=("A", "B"), clients=2, freq=100))
+def gfx_welcome_follows_the_protocol(srv):
+    # BIENVENUE, msz, sgt, bct (every tile), tna (every team), pnw (every player), enw (eggs)
+    a = player(srv, "A")
+    g = graphic(srv)
+    lines = g.read_all(0.4)
+    bad = gfx_violations(lines, srv)
+    check(not bad, "invalid welcome lines:\n      " + "\n      ".join(bad[:5]))
+    order = ["msz", "sgt", "bct", "tna", "pnw", "enw"]
+    kinds = [l.split(" ", 1)[0] for l in lines]
+    check(kinds[:2] == ["msz", "sgt"], f"welcome must start with msz, sgt: {lines[:2]}")
+    ranks = [order.index(k) if k in order else -1 for k in kinds]
+    check(-1 not in ranks, f"unexpected message in the welcome: {lines[ranks.index(-1)] if -1 in ranks else ''!r}")
+    check(ranks == sorted(ranks), f"welcome blocks out of order (expected {' '.join(order)}): {kinds}")
+    tiles = {tuple(l.split()[1:3]) for l in lines if l.startswith("bct ")}
+    check(len(tiles) == 12, f"expected one bct for each of the 12 tiles, got {len(tiles)}")
+    check(sorted(l for l in lines if l.startswith("tna ")) == ["tna A", "tna B"], "one tna per team")
+    check(sum(l.startswith("pnw ") for l in lines) == 1, "one pnw for the connected player")
+    a.sendline("inventaire")
+    check(INV_RE.fullmatch(a.readline(2) or ""), "player still answered")
+
+
+@test(dict(width=5, height=5, clients=1, freq=100))
+def gfx_events_match_the_player_actions(srv):
+    # ppo after avance/droite/gauche with the right values, pdr/pgt with resource number 0,
+    # pin/bct with the values after the action, pbc with the message.
+    g = graphic(srv)
+    g.read_all(0.3)
+    a = player(srv, "A")
+    ev = g.read_all(0.3)
+    pnw = [l for l in ev if l.startswith("pnw ")]
+    check(pnw, "no pnw for the new player")
+    _, n, x, y, o, lvl, team = pnw[0].split()
+    n, x, y, o = gfx_num(n), int(x), int(y), int(o)
+    check(lvl == "1" and team == "A", f"pnw level/team: {pnw[0]!r}")
+
+    def step(line):
+        check(cmd(a, line) == "ok", f"{line} failed")
+        return g.read_all(0.15)
+
+    dx, dy = {1: (0, -1), 2: (1, 0), 3: (0, 1), 4: (-1, 0)}[o]
+    ev = step("avance")
+    x, y = (x + dx) % 5, (y + dy) % 5
+    check(f"ppo {n} {x} {y} {o}" in [l.replace("#", "") for l in ev], f"avance: expected 'ppo {n} {x} {y} {o}', got {ev}")
+    ev = step("droite")
+    o = o % 4 + 1
+    check(f"ppo {n} {x} {y} {o}" in [l.replace("#", "") for l in ev], f"droite: expected 'ppo {n} {x} {y} {o}', got {ev}")
+    ev = step("gauche")
+    o = (o - 2) % 4 + 1
+    check(f"ppo {n} {x} {y} {o}" in [l.replace("#", "") for l in ev], f"gauche: expected 'ppo {n} {x} {y} {o}', got {ev}")
+
+    g.sendline(f"bct {x} {y}")
+    tile = [int(v) for v in g.expect(re.compile(rf"bct {x} {y}( \d+){{7}}"), what="bct").split()[3:]]
+    inv = re.findall(r"\d+", cmd(a, "inventaire"))
+    food = int(inv[0])
+    ev = [l.replace("#", "") for l in step("pose nourriture")]
+    check(f"pdr {n} 0" in ev, f"pose: expected 'pdr {n} 0', got {ev}")
+    pin = [l.split()[2:5] for l in ev if l.startswith(f"pin {n} ")]
+    check([str(x), str(y), str(food - 1)] in pin or [str(x), str(y), str(food - 2)] in pin,  # a tick may eat one
+          f"pose: pin must show the new inventory ({food - 1} food) at {x} {y}: {pin}")
+    bct = [l for l in ev if l.startswith(f"bct {x} {y} ")]
+    check(bct and int(bct[0].split()[3]) == tile[0] + 1, f"pose: bct must show the new tile food {tile[0] + 1}: {bct}")
+    ev = [l.replace("#", "") for l in step("prend nourriture")]
+    check(f"pgt {n} 0" in ev, f"prend: expected 'pgt {n} 0', got {ev}")
+    check(any(l.startswith(f"bct {x} {y} {tile[0]} ") for l in ev), f"prend: bct must show the tile food {tile[0]}: {ev}")
+    ev = [l.replace("#", "") for l in step("broadcast zappy rocks")]
+    check(f"pbc {n} zappy rocks" in ev, f"broadcast: expected 'pbc {n} zappy rocks', got {ev}")
+
+
+@test(dict(width=5, height=5, clients=1, freq=1000))
+def gfx_fork_egg_lifecycle(srv):
+    # fork -> pfk #n (at the start of the fork) ... enw #e #n X Y (end, 42/t)
+    # -> eht #e (egg hatched) -> new player in the egg: ebo #e, pnw #e X Y O 1 N
+    g = graphic(srv)
+    g.read_all(0.2)
+    a = player(srv, "A")
+    pnw = [l for l in g.read_all(0.2) if l.startswith("pnw ")]
+    check(pnw, "no pnw")
+    n, x, y = gfx_num(pnw[0].split()[1]), pnw[0].split()[2], pnw[0].split()[3]
+    t0 = time.time()
+    a.sendline("fork")
+    pfk_at = enw_at = None
+    egg = None
+    deadline = time.time() + 1.0
+    while time.time() < deadline and enw_at is None:
+        l = g.readline(deadline - time.time())
+        if l is None:
+            break
+        l = l.replace("#", "")
+        if l == f"pfk {n}" and pfk_at is None:
+            pfk_at = time.time() - t0
+        if l.startswith("enw "):
+            enw_at = time.time() - t0
+            _, egg, parent, ex, ey = l.split()
+            check(parent == n and (ex, ey) == (x, y), f"enw must be 'enw #e {n} {x} {y}', got {l!r}")
+    check(pfk_at is not None, "no 'pfk' for the fork")
+    check(enw_at is not None, "no 'enw' at the end of the fork")
+    check(egg != n, "the egg reuses the number of its parent")
+    ev = [l.replace("#", "") for l in g.read_all(0.9)]    # 600/t = 0.6s
+    check(f"eht {egg}" in ev, f"no 'eht {egg}' when the egg hatched (600/t): {ev[:6]}")
+    b = player(srv, "A")                                   # only free slot: the egg
+    ev = [l.replace("#", "") for l in g.read_all(0.2)]
+    check(f"ebo {egg}" in ev, f"no 'ebo {egg}' when a player connects through the egg: {ev}")
+    new = [l for l in ev if l.startswith(f"pnw {egg} {x} {y} ")]
+    check(new and ev.index(f"ebo {egg}") < ev.index(new[0]), f"expected 'ebo {egg}' then 'pnw {egg} {x} {y} O 1 A': {ev}")
+    del b
+    warn_if_not(pfk_at < 0.035, f"'pfk' is only sent at the end of the fork ({pfk_at * 1000:.0f}ms, fork = 42ms): "
+                                "the event table lists 'Fork' (pfk) and 'End of the fork' (enw) separately")
+
+
+@test(dict(width=5, height=5, clients=1, freq=1000))
+def gfx_player_death_sends_pdi(srv):
+    g = graphic(srv)
+    g.read_all(0.2)
+    a = player(srv, "A")
+    pnw = [l for l in g.read_all(0.2) if l.startswith("pnw ")]
+    check(pnw, "no pnw")
+    n = gfx_num(pnw[0].split()[1])
+    ev = [l.replace("#", "") for l in g.read_all(1.6)]    # 10 food = 1260/t = 1.26s
+    check(f"pdi {n}" in ev, f"no 'pdi {n}' when the player starved (got {[l for l in ev if l[:3] in ('pdi', 'edi')]})")
+    check(ev.count(f"pdi {n}") == 1, f"'pdi {n}' sent {ev.count(f'pdi {n}')} times")
+    del a
+
+
+@test(dict(clients=2, freq=100))
+def gfx_every_monitor_gets_the_events(srv):
+    g1, g2 = graphic(srv), graphic(srv)
+    g1.read_all(0.3)
+    g2.read_all(0.1)
+    a = player(srv, "A")
+    a.sendline("droite")
+    e1 = [l for l in g1.read_all(0.3) if l.startswith(("pnw ", "ppo "))]
+    e2 = [l for l in g2.read_all(0.1) if l.startswith(("pnw ", "ppo "))]
+    check(e1 and e1 == e2, f"both monitors must get the same events: {e1} / {e2}")
+
+
+@test(dict(clients=2, freq=100))
+def gfx_messages_never_reach_ai_clients(srv):
+    g = graphic(srv)
+    g.read_all(0.2)
+    a, b = player(srv, "A"), player(srv, "A")
+    for line in ("avance", "droite", "pose nourriture", "prend nourriture", "fork"):
+        a.sendline(line)
+    got = a.read_all(0.8) + b.read_all(0.1)
+    leaked = [l for l in got if l.split(" ", 1)[0] in GFX_MESSAGES]
+    check(not leaked, f"AI clients received monitor messages: {leaked[:5]}")
+
+
+@test(dict(clients=1, freq=100))
+def gfx_sst_changes_the_game_speed(srv):
+    # sst T -> "sgt T" and the actions now take their time in units of 1/T
+    g = graphic(srv)
+    a = player(srv, "A")
+    g.read_all(0.3)                                        # welcome + events of the connection
+    resp = cmd(g, "sst 20")
+    check(resp == "sgt 20", f"sst 20 must answer 'sgt 20', got {resp!r}")
+    t0 = time.time()
+    check(cmd(a, "avance") == "ok", "avance")
+    d = time.time() - t0
+    check(0.3 <= d <= 0.6, f"avance takes 7/t: 0.35s at t=20, took {d:.2f}s")
+    g.sendline("sgt")
+    got = g.read_all(0.3)                                  # the ppo of the avance comes first
+    check("sgt 20" in got, f"sgt after sst 20 must answer 'sgt 20': {got}")
+
+
 # ---- robustness -------------------------------------------------------------------
 
 @test()
@@ -692,16 +944,44 @@ def server_runs_without_terminal(srv):
 
 @test(dict(freq=100))
 def admin_stdin_eof_on_pipe(srv):
+    # When stdin is not a terminal it is not the admin console (Ctrl+D only means
+    # "close the server" on a terminal): closing the pipe must neither stop nor
+    # break the server.
     srv.proc.stdin.close()
-    try:
-        srv.proc.wait(timeout=1.5)
-    except subprocess.TimeoutExpired:
-        pass
-    warn_if_not(not srv.alive(), "EOF on stdin is ignored when stdin is a pipe: poll() returns POLLHUP "
-                                 "(not POLLIN) and the admin fd is then reported on every loop")
-    if not srv.alive():
-        srv.proc.returncode = None   # do not count the intended exit as a crash
-        srv.proc.poll()
+    time.sleep(0.5)
+    check(srv.alive(), f"server stopped when its stdin pipe was closed ({srv.death_reason()})")
+    c = player(srv, "A")
+    c.sendline("inventaire")
+    check(INV_RE.fullmatch(c.readline(3) or ""), "server stops answering after its stdin pipe was closed")
+
+
+@test(dict(freq=100))
+def server_stops_cleanly_on_signals(srv):
+    # Ctrl+C (SIGINT), kill (SIGTERM) and Ctrl+\ (SIGQUIT) must close the server like
+    # Ctrl+D on the admin console: leave the main loop and exit with code 0.
+    results = []
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT):
+        s = srv if sig == signal.SIGINT else Server(freq=100)
+        try:
+            player(s, "A")                       # with a connected client
+            t0 = time.time()
+            s.proc.send_signal(sig)
+            try:
+                s.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                results.append(f"{sig.name}: still running after 3s")
+                continue
+            if s.proc.returncode != 0:
+                results.append(f"{sig.name}: {s.death_reason()}")
+            elif time.time() - t0 > 1.0:
+                results.append(f"{sig.name}: took {time.time() - t0:.1f}s to stop")
+            report = s.asan_report()
+            if report:
+                results.append(f"{sig.name}: sanitizer error on exit\n{report}")
+        finally:
+            if s is not srv:
+                s.stop()
+    check(not results, "server does not stop cleanly on signals:\n      " + "\n      ".join(results))
 
 
 @test(dict(clients=60, freq=100))
@@ -786,8 +1066,12 @@ def main():
     ap = argparse.ArgumentParser(description="zappy server integration tests")
     ap.add_argument("filter", nargs="?", help="only run tests whose name contains this text")
     ap.add_argument("--json", help="write a JSON report to this file")
+    ap.add_argument("--list", action="store_true", help="print the test names (matching the filter) and exit")
     opts = ap.parse_args()
     flt = opts.filter
+    if opts.list:
+        print("\n".join(name for name, *_ in TESTS if not flt or flt in name))
+        return 0
     results = {"PASS": [], "FAIL": [], "WARN": []}
     report = []
     for name, fn, kwargs, start in TESTS:
@@ -809,7 +1093,7 @@ def main():
         if srv is not None:
             alive = srv.alive()
             asan = srv.asan_report()
-            if not alive and name not in ("server_runs_without_terminal", "admin_stdin_eof_on_pipe"):
+            if not alive and name not in ("server_runs_without_terminal", "server_stops_cleanly_on_signals"):
                 status = "FAIL"
                 detail = (detail + "\n      " if detail else "") + f"server died: {srv.death_reason()}"
             if asan:
