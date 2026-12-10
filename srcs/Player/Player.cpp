@@ -27,12 +27,14 @@ Player::Player(Game *game)
 	this->is_encantating = false;
 	this->encantation_prechecked = false;
 	this->already_hatched = false;
+	this->death_notified = false;
 	this->was_forked = false;
 	this->inv.add_nourriture(10);
 	this->ticks_until_eat = 0;
 	this->egg_creation = std::chrono::system_clock::from_time_t(0);
 	this->sock_fd = -1;
 	this->id = -1;
+	this->parent_id = -1;
 	this->incantationFailed = false;
 	this->firstPrecheck = false;
 	this->handshakeNotified = false;
@@ -61,12 +63,14 @@ Player::Player(std::string team, timePoint egg_creation, Game *game, int id)
 	this->is_encantating = false;
 	this->encantation_prechecked = false;
 	this->already_hatched = false;
+	this->death_notified = false;
 	this->was_forked = false;
 	this->inv.add_nourriture(10);
 	this->ticks_until_eat = 0;
 	this->egg_creation = egg_creation;
 	this->sock_fd = -1;
 	this->id = id;
+	this->parent_id = -1;
 	this->incantationFailed = false;
 	this->firstPrecheck = false;
 	this->handshakeNotified = false;
@@ -246,6 +250,14 @@ int Player::get_id() const {
 	return this->id;
 }
 
+int Player::get_parent_id() const {
+	return this->parent_id;
+}
+
+bool Player::get_death_notified() const {
+	return this->death_notified;
+}
+
 bool Player::is_hatched() const {
 	auto now = std::chrono::high_resolution_clock::now();
 	return (now - egg_creation >= EGG_HATCH_TICKS * game_ptr->get_tick_interval());
@@ -338,6 +350,16 @@ void	Player::set_was_forked(bool flag)
 	this->was_forked = flag;
 }
 
+void	Player::set_death_notified(bool flag)
+{
+	this->death_notified = flag;
+}
+
+void	Player::set_parent_id(int pid)
+{
+	this->parent_id = pid;
+}
+
 void	Player::add_command(std::string trimmed_cmd) {
 	size_t size_queue;
 	(this->game_ptr->get_debug()) ? size_queue = QUEUE_SIZE_DBG : size_queue = QUEUE_SIZE;
@@ -395,7 +417,9 @@ void	Player::handshake(Player *connected_player) {
 	this->handshake_finished = true;
 	this->game_ptr = connected_player->game_ptr;
 	this->is_disconnected = false;
-	this->was_forked = true;
+	this->already_hatched = true;
+	this->clear_send_buffer();
+	this->recv_buffer = connected_player->recv_buffer;
 	this->command_queue = connected_player->command_queue;
 	this->command_queue.pop_front();
 	this->incantation = connected_player->incantation;
