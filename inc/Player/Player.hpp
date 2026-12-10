@@ -1,5 +1,7 @@
 #pragma once
 
+# include <string_view>
+
 # include <iostream>
 # include <deque>
 # include <map>
@@ -53,6 +55,7 @@ class Player
 		int			sock_fd, id;
 		int			state;
 		std::string	send_buffer;
+		size_t		send_offset = 0;	// bytes of send_buffer already sent
 		std::string msg_to_parse;
 		std::string	recv_buffer;
 
@@ -82,7 +85,7 @@ class Player
 		int			get_sock_fd() const;
 		int			get_state() const;
 		std::string	get_recv_buffer() const;
-		std::string	get_send_buffer() const;
+		const std::string	&get_send_buffer() const;
 		bool		get_handshake() const;
 		timePoint	get_last_start_time() const;
 		timePoint	getIncantationStartTime() const { return incantationStartTime ; }
@@ -103,6 +106,8 @@ class Player
 		void		set_state(int);
 		void		set_recv_buffer(std::string &);
 		void		clear_send_buffer(void);
+		void		consume_send_buffer(size_t sent);
+		std::string_view	get_unsent_output() const;
 		void		set_send_buffer(std::string);
 		void		set_team_name(std::string &);
 		void		set_handshake(bool);

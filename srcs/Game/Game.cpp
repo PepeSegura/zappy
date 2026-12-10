@@ -40,7 +40,7 @@ void Game::gen_item(int (Inventory::*getter)() const, void (Inventory::*adder)(i
 		(random_tile.*adder)(1);
 		(world_resources.*adder)(1);
 
-		std::cerr << "Added: " << item_string.at(item) << " - (" << random_height << ", " << random_width << ")\n";
+		// std::cerr << "Added: " << item_string.at(item) << " - (" << random_height << ", " << random_width << ")\n";
 		send2grclients(gr_content_tile(random_height, random_width));
 	}
 }
@@ -326,6 +326,7 @@ void	Game::try2handshake(Player *p) {
 		connected_player->set_send_buffer(response);
 		return ;
 	}
+	p->handshakeNotified = true;	// team full: the client waits (no answer) until an egg hatches
 	/* if (!p->handshakeNotified) { // opcion 1 comentar
 		std::string response = std::to_string(teams[p->get_current_command().cmd_name].get_avail_conns()) + "\n";
 		p->set_send_buffer(response);
@@ -347,7 +348,7 @@ void	Game::check_player_action(Player *player) {
 void Game::try2start_action(Player *player) {
 	if (player->has_queued_actions()) {
 		player->set_last_start_time(now);
-		if (player->get_current_command().cmd == Command::Incantation_start)
+		if (player->get_current_command().cmd == Command::IncantationStart)
 			player->set_last_start_time(player->getIncantationStartTime());
 		player->set_state(Player_States::ExecutingAction);
 	}
@@ -359,7 +360,10 @@ int	Game::get_new_id() {
 
 void Game::handle_graphic_client(Player *graphic_client) {
 	Command_Data cmd;
-	while (graphic_client->has_queued_actions()) {
+	// Backpressure: while the monitor has not read what it already got, its next requests
+	// wait in the queue. Otherwise a monitor that does not read (or floods 'mct') makes the
+	// server build megabytes of answers in a single tick and every client waits.
+	while (graphic_client->has_queued_actions() && graphic_client->get_unsent_output().size() < GFX_MAX_PENDING_OUTPUT) {
 		cmd = graphic_client->get_current_command();
 		//call handlers here
 		std::cout << "Executing graphic command " << cmd.cmd_name
