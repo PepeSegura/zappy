@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Build test-results/report.html from the JSON results of both test suites.
+
+For every failing test the report shows what failed, the code that broke (excerpts of the
+current sources, found through tests/report_bugs.py or through file:line references in the
+failure output, e.g. sanitizer stack traces) and a possible fix.
+
+usage: html_report.py --unit unit.json --integration integration.json --out report.html
+"""
+import argparse
+import datetime
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from report_bugs import BUGS, by_test  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PRIO_ORDER = {"P0": 0, "P1": 1, "P2": 2, "?": 3}
+PRIO_TEXT = {"P0": "crash / forbidden", "P1": "game rules / protocol", "P2": "robustness", "?": "unknown"}
+REF_RE = re.compile(r"((?:srcs|inc|tests)/[\w./-]+\.(?:cpp|hpp|py)):(\d+)")
+
+
+def esc(s):
+    return html.escape(str(s), quote=True)
+
+
+# --------------------------------------------------------------------- sources
+_cache = {}
+
+
+def read_lines(rel):
+    if rel not in _cache:
+        try:
+            with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as f:
+                _cache[rel] = f.read().split("\n")
+        except OSError:
+            _cache[rel] = None
+    return _cache[rel]
+
+
+def find_anchor(lines, anchor):
+    """1-based line numbers whose text contains the anchor (whitespace-insensitive)."""
+    norm = " ".join(anchor.split())
+    return [i + 1 for i, line in enumerate(lines) if norm in " ".join(line.split())]
+
+
+def excerpt(rel, hits, before=2, after=2, note=None):
+    """HTML block with the lines around the hit lines, hits highlighted."""
+    lines = read_lines(rel)
+    if lines is None:
+        return '<div class="code missing">%s: file not found</div>' % esc(rel)
+    start = max(1, min(hits) - before)
+    end = min(len(lines), max(hits) + after)
+    rows = []
+    for n in range(start, end + 1):
+        cls = ' class="hit"' if n in hits else ""
+        text = lines[n - 1].replace("\t", "    ")
+        rows.append('<tr%s><td class="ln">%d</td><td><code>%s</code></td></tr>' % (cls, n, esc(text) or " "))
+    title = "%s:%s" % (rel, ",".join(str(h) for h in sorted(set(hits))))
+    head = '<div class="loc">%s%s</div>' % (esc(title), ' <span class="note">— %s</span>' % esc(note) if note else "")
+    return '%s<table class="code">%s</table>' % (head, "".join(rows))
+
+
+def scope_html(scope):
+    """Excerpts for the scope entries of a bug. Returns (html, found_any)."""
+    parts, found, shown = [], False, set()
+    for s in scope:
+        lines = read_lines(s["file"])
+        hits = []
+        if lines is not None:
+            for a in s["anchors"]:
+                hits += find_anchor(lines, a)
+        if not hits:
+            parts.append('<div class="loc gone">%s — code not found any more (rewritten or fixed?): '
+                         '<code>%s</code></div>' % (esc(s["file"]), esc(s["anchors"][0])))
+            continue
+        found = True
+        shown.update((s["file"], h) for h in hits)
+        # several hits far apart -> one block each
+        groups, cur = [], [hits[0]]
+        for h in sorted(set(hits))[1:]:
+            if h - cur[-1] > 12:
+                groups.append(cur)
+                cur = [h]
+            else:
+                cur.append(h)
+        groups.append(cur)
+        for g in groups:
+            parts.append(excerpt(s["file"], g, s.get("before", 2), s.get("after", 2), s.get("note")))
+    return "".join(parts), found, shown
+
+
+def refs_in(text):
+    """file:line references of project files found in a failure message (deduplicated, in order)."""
+    seen, out = set(), []
+    for rel, ln in REF_RE.findall(text):
+        key = (rel, int(ln))
+        if key not in seen and read_lines(rel) is not None:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def test_source(suite, name):
+    """(file, first line, last line) of the test definition."""
+    if suite == "unit":
+        pattern = re.compile(r"^TEST\(%s\)" % re.escape(name))
+        files = sorted(os.path.join("tests/unit", f) for f in os.listdir(os.path.join(ROOT, "tests/unit"))
+                       if f.endswith(".cpp"))
+        stop = re.compile(r"^TEST\(")
+    else:
+        pattern = re.compile(r"^def %s\(" % re.escape(name))
+        files = ["tests/integration/test_server.py"]
+        stop = re.compile(r"^(@test|def |# -{5,}|if __name__)")
+    for rel in files:
+        lines = read_lines(rel) or []
+        for i, line in enumerate(lines):
+            if pattern.match(line):
+                j = i + 1
+                while j < len(lines) and not stop.match(lines[j]) and j - i < 60:
+                    j += 1
+                while j > i + 1 and not lines[j - 1].strip():
+                    j -= 1
+                return rel, i + 1, j
+    return None
+
+
+# --------------------------------------------------------------------- data
+def load(path, suite):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("tests", [])
+    except (OSError, ValueError) as e:
+        return [{"name": "(%s suite did not produce a report)" % suite, "status": "FAIL",
+                 "detail": "%s: %s" % (path, e)}]
+
+
+def git(*args):
+    try:
+        return subprocess.run(["git", "-C", ROOT] + list(args), capture_output=True, text=True,
+                              timeout=5).stdout.strip()
+    except Exception:
+        return ""
+
+
+# --------------------------------------------------------------------- html
+CSS = """
+:root{--bg:#fff;--fg:#1f2328;--mut:#656d76;--line:#d0d7de;--card:#f6f8fa;--fail:#cf222e;--warn:#9a6700;
+--pass:#1a7f37;--hit:#fff8c5;--code:#f6f8fa;--p0:#cf222e;--p1:#bc4c00;--p2:#6e7781}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mut:#8d96a0;--line:#30363d;--card:#161b22;
+--fail:#f85149;--warn:#d29922;--pass:#3fb950;--hit:#3b2e00;--code:#0d1117;--p0:#f85149;--p1:#db6d28;--p2:#8d96a0}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);
+font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px}h1{margin:0 0 4px;font-size:24px}
+h2{margin:32px 0 12px;font-size:18px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.meta{color:var(--mut)}.tiles{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.tile{border:1px solid var(--line);border-radius:8px;padding:10px 16px;min-width:130px;background:var(--card)}
+.tile b{display:block;font-size:22px}.tile.fail b{color:var(--fail)}.tile.warn b{color:var(--warn)}
+.tile.pass b{color:var(--pass)}
+table.sum{border-collapse:collapse;width:100%}table.sum td,table.sum th{border-bottom:1px solid var(--line);
+padding:4px 8px;text-align:left}table.sum a{color:inherit}table.sum td:last-child{white-space:nowrap;font-size:13px}
+.card{border:1px solid var(--line);border-radius:8px;margin:16px 0;overflow:hidden}
+.card>header{background:var(--card);padding:10px 14px;border-bottom:1px solid var(--line)}
+.card>header h3{margin:0;font-size:16px;display:inline}.card section{padding:4px 14px 12px}
+.card h4{margin:14px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+.badge{display:inline-block;border-radius:12px;padding:0 8px;font-size:12px;font-weight:600;color:#fff;
+margin-right:6px;vertical-align:2px}.P0{background:var(--p0)}.P1{background:var(--p1)}.P2{background:var(--p2)}
+.\\?{background:var(--p2)}.st{font-weight:600}.st.FAIL{color:var(--fail)}.st.WARN{color:var(--warn)}
+.st.PASS{color:var(--pass)}
+pre{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:8px 10px;overflow:auto;
+margin:4px 0 8px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap}
+table.code{border-collapse:collapse;width:100%;background:var(--code);border:1px solid var(--line);
+border-radius:6px;margin:2px 0 10px;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+table.code td{padding:0 8px;white-space:pre;vertical-align:top}table.code code{font:inherit}
+table.code td.ln{color:var(--mut);text-align:right;user-select:none;width:1%;border-right:1px solid var(--line)}
+table.code tr.hit{background:var(--hit)}table.code tr.hit td.ln{color:var(--fg);font-weight:600}
+.code{overflow-x:auto;display:block}.loc{font:12px ui-monospace,Menlo,Consolas,monospace;margin-top:8px}
+.loc.gone{color:var(--warn)}.note{color:var(--mut);font-family:-apple-system,Segoe UI,sans-serif}
+.test{margin:8px 0}.test .name{font:13px ui-monospace,Menlo,Consolas,monospace}
+details>summary{cursor:pointer;color:var(--mut)}code.i{background:var(--code);padding:0 4px;border-radius:4px}
+.ok{padding:24px;border:1px solid var(--pass);border-radius:8px;color:var(--pass);font-weight:600}
+"""
+
+
+def md_inline(text):
+    """`code` -> <code>, rest escaped"""
+    return re.sub(r"`([^`]+)`", lambda m: '<code class="i">%s</code>' % m.group(1), esc(text))
+
+
+def test_block(suite, t):
+    out = ['<div class="test"><span class="st %s">%s</span> <span class="name">%s</span> '
+           '<span class="meta">(%s)</span>' % (t["status"], t["status"], esc(t["name"]), suite)]
+    if t.get("detail"):
+        out.append("<pre>%s</pre>" % esc(t["detail"].strip("\n")))
+    src = test_source(suite, t["name"])
+    if src:
+        rel, a, b = src
+        out.append('<details><summary>test code — %s:%d</summary>%s</details>'
+                   % (esc(rel), a, excerpt(rel, [a], 0, b - a)))
+    out.append("</div>")
+    return "".join(out)
+
+
+def detail_refs_html(tests, shown=()):
+    """Excerpts for server file:line references in the failure output (e.g. a sanitizer stack),
+    skipping lines already shown in the scope."""
+    refs = []
+    for _, t in tests:
+        refs += [r for r in refs_in(t.get("detail", "")) if r not in refs]
+    srv = [r for r in refs if not r[0].startswith("tests/") and r not in shown]
+    return "".join(excerpt(rel, [ln], 3, 3, "stack frame from the failure output") for rel, ln in srv[:3])
+
+
+def bug_card(anchor_id, bug, tests):
+    prio = bug["priority"] if bug else "?"
+    worst = "FAIL" if any(t["status"] == "FAIL" for _, t in tests) else "WARN"
+    title = bug["title"] if bug else tests[0][1]["name"]
+    h = ['<article class="card" id="%s"><header><span class="badge %s">%s</span>'
+         '<h3>%s</h3> <span class="st %s">%s</span></header><section>'
+         % (esc(anchor_id), prio, prio, md_inline(title), worst, worst)]
+    h.append("<h4>Failing tests</h4>")
+    h += [test_block(s, t) for s, t in tests]
+    h.append("<h4>Scope of the code that broke</h4>")
+    if bug:
+        h.append("<p>%s</p>" % md_inline(bug["why"]))
+        code, found, shown = scope_html(bug["scope"])
+        h.append(code)
+        from_output = detail_refs_html(tests, shown)
+        if from_output:
+            h.append("<details><summary>call stack from the failure output</summary>%s</details>" % from_output)
+        if not found:
+            h.append('<p class="loc gone">None of the known locations exist any more: the code was '
+                     'changed, but the test still fails. Look at the test output and code above.</p>')
+        h.append("<h4>Possible fix</h4><p>%s</p><pre>%s</pre>" % (md_inline(bug["fix"]), esc(bug["patch"])))
+    else:
+        h.append(detail_refs_html(tests) or '<p class="meta">This failure is not in <code class="i">tests/report_bugs.py</code> '
+                 'and its output has no source location. Start from the assertion in the test code.</p>')
+        h.append('<h4>Possible fix</h4><p class="meta">Unknown bug: compare the expected and actual '
+                 'values above with the subject, fix the code, then add an entry for it to '
+                 '<code class="i">tests/report_bugs.py</code> so the report can explain it next time.</p>')
+    h.append("</section></article>")
+    return "".join(h)
+
+
+def build(unit, integ):
+    results = [("unit", t) for t in unit] + [("integration", t) for t in integ]
+    bugs_of = by_test()
+    groups = {}  # key -> (bug, [(suite, test)])
+    for suite, t in results:
+        if t["status"] == "PASS":
+            continue
+        bug = bugs_of.get(t["name"])
+        key = bug["id"] if bug else "unknown-%s-%s" % (suite, t["name"])
+        groups.setdefault(key, (bug, []))[1].append((suite, t))
+
+    def sort_key(item):
+        key, (bug, tests) = item
+        fail = any(t["status"] == "FAIL" for _, t in tests)
+        prio = bug["priority"] if bug else "?"
+        order = BUGS.index(bug) if bug else 999
+        return (0 if fail else 1, PRIO_ORDER[prio], order, key)
+
+    ordered = sorted(groups.items(), key=sort_key)
+    failing = [(k, v) for k, v in ordered if any(t["status"] == "FAIL" for _, t in v[1])]
+    warning = [(k, v) for k, v in ordered if (k, v) not in failing]
+
+    counts = {}
+    for suite, t in results:
+        counts.setdefault(suite, {"PASS": 0, "WARN": 0, "FAIL": 0})
+        counts[suite][t["status"]] = counts[suite].get(t["status"], 0) + 1
+    tot = {s: sum(c.get(s, 0) for c in counts.values()) for s in ("PASS", "WARN", "FAIL")}
+
+    commit = git("log", "-1", "--format=%h %s")
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    dirty = " (uncommitted changes)" if git("status", "--porcelain", "--untracked-files=no") else ""
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    h = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+         '<title>Zappy test report — %d failing</title><style>%s</style></head><body><main>' % (tot["FAIL"], CSS)]
+    h.append("<h1>Zappy test report</h1><div class=meta>%s · %s · %s%s</div>"
+             % (esc(now), esc(branch), esc(commit), esc(dirty)))
+    h.append('<div class="tiles"><div class="tile fail"><b>%d</b>failing tests</div>'
+             '<div class="tile fail"><b>%d</b>bugs behind them</div>'
+             '<div class="tile warn"><b>%d</b>warnings</div><div class="tile pass"><b>%d</b>passing</div></div>'
+             % (tot["FAIL"], len(failing), tot["WARN"], tot["PASS"]))
+    h.append('<table class="sum"><tr><th>Suite</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>')
+    for suite, c in counts.items():
+        h.append("<tr><td>%s</td><td>%d</td><td>%d</td><td>%d</td></tr>" % (suite, c["PASS"], c["WARN"], c["FAIL"]))
+    h.append("</table>")
+
+    if failing:
+        h.append("<h2>Failures</h2><table class=sum><tr><th>Priority</th><th>Bug</th><th>Tests</th></tr>")
+        for key, (bug, tests) in failing:
+            prio = bug["priority"] if bug else "?"
+            title = bug["title"] if bug else tests[0][1]["name"]
+            h.append('<tr><td><span class="badge %s">%s</span>%s</td><td><a href="#%s">%s</a></td><td>%s</td></tr>'
+                     % (prio, prio, PRIO_TEXT[prio], esc(key), md_inline(title),
+                        "<br>".join('<span class="st %s">%s</span> %s' % (t["status"], t["status"][0], esc(t["name"]))
+                                    for _, t in tests)))
+        h.append("</table>")
+        h += [bug_card(k, b, ts) for k, (b, ts) in failing]
+    else:
+        h.append('<h2>Failures</h2><div class="ok">No failing tests.</div>')
+
+    if warning:
+        h.append("<h2>Warnings</h2><p class=meta>Behaviour that differs from the subject or is fragile, "
+                 "but does not break a client on its own.</p>")
+        h += [bug_card(k, b, ts) for k, (b, ts) in warning]
+
+    h.append("</main></body></html>")
+    return "\n".join(h), tot, len(failing)
+
+
+def link(path):
+    """file:// URL of the report, clickable in the terminal (Ctrl+click in Windows Terminal / VS Code).
+    Under WSL the URL points to \\\\wsl.localhost\\<distro>\\... so a Windows browser can open it."""
+    distro = os.environ.get("WSL_DISTRO_NAME")
+    url = "file://wsl.localhost/%s%s" % (distro, path) if distro else "file://" + path
+    if sys.stdout.isatty():  # OSC 8 hyperlink; terminals without support just show the text
+        return "\033]8;;%s\033\\%s\033]8;;\033\\" % (url, url)
+    return url
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--unit", required=True)
+    ap.add_argument("--integration", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--strict", action="store_true", help="exit 1 when a test failed")
+    a = ap.parse_args()
+    doc, tot, nbugs = build(load(a.unit, "unit"), load(a.integration, "integration"))
+    out = os.path.abspath(a.out)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write(doc)
+    print("\n%d passed, %d warnings, %d failed (%d bugs)" % (tot["PASS"], tot["WARN"], tot["FAIL"], nbugs))
+    print("Report: %s" % link(out))
+    return 1 if a.strict and tot["FAIL"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

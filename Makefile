@@ -47,6 +47,40 @@ fclean: clean
 re:: fclean
 re:: $(NAME)
 
-.PHONY: all clean fclean re
+# ---------------------------------------------------------------- tests
+TEST_NAME		:= unit_tests
+TEST_DIR		:= tests/unit/
+TEST_BUILD_DIR	:= .objs_tests/
+TEST_SRCS		:= $(shell find $(TEST_DIR) -name '*.cpp')
+TEST_OBJS		:= $(TEST_SRCS:$(TEST_DIR)%.cpp=$(TEST_BUILD_DIR)%.o)
+LIB_OBJS		:= $(filter-out $(BUILD_DIR)main.o,$(OBJS))
+TEST_ENV		:= ASAN_OPTIONS=detect_leaks=0
+
+$(TEST_NAME): $(LIB_OBJS) $(TEST_OBJS)
+	@$(CXX) $(LIB_OBJS) $(TEST_OBJS) $(DEBUG) -o $@ && printf "Linking: $(TEST_NAME)\n"
+
+$(TEST_BUILD_DIR)%.o: $(TEST_DIR)%.cpp
+	@mkdir -p $(dir $@)
+	@$(CXX) $(CPPFLAGS) -Wall -Wextra -std=c++17 $(DEBUG) -c $< -o $@ && printf "Compiling: $(notdir $<)\n"
+
+unit: $(TEST_NAME)
+	-@$(TEST_ENV) ./$(TEST_NAME)
+
+integration: $(NAME)
+	-@python3 tests/integration/test_server.py
+
+# Both suites, then an HTML report of the failures in test-results/report.html
+# (exits 0 even with failing tests; run tests/html_report.py with --strict to get exit 1)
+test: $(NAME) $(TEST_NAME)
+	@mkdir -p test-results
+	-@$(TEST_ENV) ./$(TEST_NAME) --json test-results/unit.json
+	-@python3 tests/integration/test_server.py --json test-results/integration.json
+	@python3 tests/html_report.py --unit test-results/unit.json --integration test-results/integration.json --out test-results/report.html
+
+tclean:
+	@$(RM) $(TEST_BUILD_DIR) $(TEST_NAME) test-results
+
+.PHONY: all clean fclean re unit integration test tclean
 
 -include $(DEPS)
+-include $(TEST_OBJS:.o=.d)
