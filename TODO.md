@@ -41,7 +41,7 @@ Line numbers refer to commit `0c61a12` (`main` at the time of the review).
 
 ## P1 – Game rules and protocol
 
-- [ ] `deplacement <K>`: send the square number (1–8, same numbering as broadcast, relative to the pushed player's orientation) instead of `N/S/E/W`.
+- [ ] `deplacement <K>` (optional, subject is ambiguous): consider the square number (1–8, like broadcast, relative to the pushed player) instead of an absolute `N/S/E/W`, which the AI cannot use without knowing its orientation.
   - `srcs/Game/Handlers/Expulse.cpp:15-35` (`comming_from`), `srcs/Game/Handlers/Expulse.cpp:49`
   - Test: `expulse_message_uses_direction_number`
 - [ ] `expulse` on a 1-wide or 1-high map: when source tile == destination tile, do not remove the player from the tile.

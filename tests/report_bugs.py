@@ -150,13 +150,14 @@ int pollRet = poll(pollFds.data(), pollFds.size(), game.ms_until_next_tick());""
         "title": "expulse modifies the player list it is iterating",
         "tests": ["expulse_pushes_every_player_on_the_tile", "expulse_pushes_everybody_with_number",
                   "gfx_expulse_sends_pex_and_ppo"],
+        # expulse_pushes_everybody_with_number also checks the message format (deplacement-number)
+        "detail_re": r"was not pushed|must receive 'deplacement'|not told the new position",
         "why": "The range-for walks `old_tile.get_players_list()` (a reference) and erases from it with "
                "`remove_player_from_team`. Erasing shifts the vector: one player out of two is "
                "skipped and the loop can read past `end()`.",
         "scope": [
             {"file": "srcs/Game/Handlers/Expulse.cpp",
-             "anchors": ["for (Player* player : old_tile.get_players_list())",
-                         "old_tile.remove_player_from_team(player);"], "after": 6},
+             "anchors": ["for (Player* player : old_tile.get_players_list())"], "after": 8},
         ],
         "fix": "Copy the list first, then move the players.",
         "patch": """std::vector<Player *> to_push = old_tile.get_players_list();   // copy
@@ -224,12 +225,15 @@ while (!game.get_end() && !g_stop_signal) { ... }""",
     # ------------------------------------------------------------------ P1
     {
         "id": "deplacement-number",
-        "priority": "P1",
-        "title": "deplacement sends N/S/E/W instead of the square number",
-        "tests": ["expulse_message_uses_direction_number"],
-        "why": "The subject says `deplacement <K>` where K is the direction the player comes from, "
-               "numbered like broadcast (1 = front, then counter-clockwise) and relative to the "
-               "pushed player's orientation. The code sends an absolute cardinal letter.",
+        "priority": "P2",
+        "title": "deplacement sends an absolute N/S/E/W (subject is ambiguous)",
+        "tests": ["expulse_message_uses_direction_number", "expulse_pushes_everybody_with_number"],
+        "detail_re": r"square number|deplacement \d",
+        "why": "Not a hard requirement: the subject only says K is 'the direction of the square "
+               "where the player comes from'. Same letter K as broadcast's square number, and a "
+               "player never learns its absolute orientation (it hatches oriented at random), so "
+               "an absolute N/S/E/W is hard for the AI to use. A number relative to the pushed "
+               "player, like broadcast, is the safer reading.",
         "scope": [
             {"file": "srcs/Game/Handlers/Expulse.cpp",
              "anchors": ['comming_from = "S";', 'comming_from = "W";', 'coming_from = "S";', 'coming_from = "W";'],
@@ -696,9 +700,24 @@ tmp.args = trimmed_cmd.substr(trimmed_cmd.find_first_not_of(' ', pos));""",
 
 
 def by_test():
-    """test name -> bug"""
+    """test name -> first bug that lists it"""
     out = {}
     for bug in BUGS:
         for t in bug["tests"]:
             out.setdefault(t, bug)
     return out
+
+
+def bug_for(test, detail=""):
+    """The bug behind a failure. A test can check several bugs: then the failure message
+    decides, through the optional "detail_re" of each bug that lists the test."""
+    import re
+    candidates = [b for b in BUGS if test in b["tests"]]
+    if len(candidates) > 1:
+        for b in candidates:
+            if b.get("detail_re") and re.search(b["detail_re"], detail or ""):
+                return b
+        plain = [b for b in candidates if not b.get("detail_re")]
+        if plain:
+            return plain[0]
+    return candidates[0] if candidates else None

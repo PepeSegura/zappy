@@ -33,15 +33,21 @@ TEST(expulse_pushes_every_player_on_the_tile) {
 }
 
 TEST(expulse_message_uses_direction_number) {
-	// Subject: "deplacement <K>\n" with K the number of the square the player comes from
-	// (same numbering as broadcast). The server sends a cardinal letter instead.
+	// Subject: "deplacement <K>\n" with K "the direction of the square where the player comes
+	// from". It does not say K is a number: a letter is accepted, a number is only advised
+	// (a player cannot know its absolute orientation, so N/S/E/W does not help the AI).
 	auto g = make_game(5, 5, {"A"});
 	clear_world(*g);
 	Player *p = make_player(*g, "A", 2, 2, 'N');
 	Player *facing_north = make_player(*g, "A", 2, 2, 'N');
 	run_cmd(*g, p, &Game::_Expulse, "expulse");
 	// pushed northwards while looking north: it comes from behind -> 5
-	CHECK_EQ(facing_north->get_send_buffer(), std::string("deplacement 5\n"));
+	std::string got = facing_north->get_send_buffer();
+	CHECK_MSG(got.rfind("deplacement ", 0) == 0 && got.size() > 13 && got.back() == '\n',
+		"expected 'deplacement <K>', got '" + got + "'");
+	WARN_IF_NOT(got == "deplacement 5\n",
+		"K is not the square number like broadcast (expected 'deplacement 5' for a player pushed "
+		"from behind), got '" + got.substr(0, got.size() - 1) + "'");
 }
 
 TEST(expulse_on_1x1_map_keeps_players_on_tile) {

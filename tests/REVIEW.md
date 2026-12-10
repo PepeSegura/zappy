@@ -43,7 +43,7 @@ Every failing test documents a bug below. No production code was changed.
 
 | # | Bug | Where | Test |
 |---|-----|-------|------|
-| 9 | `deplacement <K>` must carry the square number (1-8, like broadcast); the server sends a letter `N/S/E/W`. | `Expulse.cpp` | `expulse_message_uses_direction_number` |
+| 9 | `deplacement <K>` (ambiguous, warning only): the server sends an absolute letter `N/S/E/W`; a square number like broadcast is easier for the AI. | `Expulse.cpp` | `expulse_message_uses_direction_number` |
 | 10 | On a 1-wide/1-high map, expelled players vanish from the tile list (added to the same tile, then removed) → invisible to `voir`/incantation. | `Expulse.cpp` | `expulse_on_1x1_map_keeps_players_on_tile`, `expulse_on_1x1_players_stay_visible` |
 | 11 | Broadcast direction wrong in ~12% of cases: `dda()` truncates (`int(double)`) instead of rounding, so the "last square crossed" is sometimes the wrong neighbour (e.g. receiver (0,0) N, emitter (3,9) on 10x10 → 8 instead of 7). | `Broadcast.cpp:dda` | `sound_direction_exhaustive` |
 | 12 | Incantation: subject says one player starts it and every player of that level on the tile is elevated. Here each participant must send `incantation` within 14/t, otherwise `ko`. | `Incantation.cpp` | `incantation_two_players_only_one_calls` |
