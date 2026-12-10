@@ -1,5 +1,6 @@
 #pragma once
 
+
 # include <map>
 # include <iostream>
 # include <chrono>
@@ -18,6 +19,7 @@ typedef std::vector<std::vector<Tile>> Tile_Map;
 
 
 # define FOOD_SPAWN_RATE 20
+# define GFX_MAX_PENDING_OUTPUT (1 << 20) // bytes: stop answering a monitor that does not read
 
 class Game
 {
@@ -72,6 +74,7 @@ class Game
 
 		void					set_end(bool);
 		bool					get_end() const;
+		int 					ms_until_next_tick() const;
 		void					run_tick();
 
 		void					gen_item(int (Inventory::*getter)() const, void (Inventory::*adder)(int), Item);

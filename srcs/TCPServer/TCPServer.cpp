@@ -12,16 +12,32 @@ TCPServer::TCPServer(int port, Game &game): game(game), players(game.get_players
 
 TCPServer::~TCPServer() {
 	for (size_t i = 0; i < pollFds.size(); i++) {
-		if (socketFd != pollFds[i].fd)
+		if (socketFd != pollFds[i].fd) {
 			close(pollFds[i].fd);
+		}
 	}
 	if (socketFd != -1) {
 		close(socketFd);
 	}
 }
 
+// Ask poll() for POLLOUT only for the clients that have something to send: a socket is
+// almost always writable, so asking it for every client wakes poll() up at once (active wait).
+void	TCPServer::updatePollEvents() {
+	for (pollfd &pfd : pollFds) {
+		if (pfd.fd == socketFd || pfd.fd == STDIN_FILENO) {
+			continue;
+		}
+		auto it = players.find(pfd.fd);
+		bool pending = it != players.end() && it->second && !it->second->get_unsent_output().empty();
+		pfd.events = POLLIN | (pending ? POLLOUT : 0);
+	}
+}
+
 void	TCPServer::inputOutputComms() { //manages network comms with clients through buffers
-	int	pollRet = poll(pollFds.data(), pollFds.size(), 0);
+	players = game.get_players_map();
+	updatePollEvents();
+	int	pollRet = poll(pollFds.data(), pollFds.size(), game.ms_until_next_tick());
 	if (pollRet == -1)
 	{
 		if (errno == EINTR) {
@@ -45,13 +61,7 @@ void	TCPServer::inputOutputComms() { //manages network comms with clients throug
 					readClientData(&i);
 				}
 			} else if (pollFds[i].revents & POLLOUT){ //write event
-				if (players[pollFds[i].fd] && players[pollFds[i].fd]->get_send_buffer().length()) {
-					send(pollFds[i].fd, players[pollFds[i].fd]->get_send_buffer().c_str(), players[pollFds[i].fd]->get_send_buffer().length(), 0);
-					players[pollFds[i].fd]->clear_send_buffer();
-					if (players[pollFds[i].fd]->get_dead()) { //player is dead and has been notified, remove him!!!
-						disconnectClient(&i);
-					}
-				}
+				sendClientData(&i);
 			}
 		}
 	}
@@ -65,17 +75,42 @@ void	TCPServer::acceptClient() {
 		return ;
 	}
 	if (pollFds.size() < MAX_CLIENTS) {
-		addToPoll(clientFd, POLLIN | POLLOUT);	
+		addToPoll(clientFd, POLLIN);	// POLLOUT is added while there is something to send	
 		std::cout << "Client with fd " << clientFd << " accepted.\n";
 		game.add_player_to_fdmap(clientFd, new Player(&this->game));
 		players = game.get_players_map();
 		players[clientFd]->set_sock_fd(clientFd);
-		std::string tmp = "BIENVENUE\n";
-		players[clientFd]->set_send_buffer(tmp);
+		players[clientFd]->set_send_buffer("BIENVENUE\n");
 		return ;
 	}
 	std::cerr << "Error: server: too many clients.\n";
 	close(clientFd);
+}
+
+// Sends at most SEND_CHUNK bytes of the client's buffer and keeps the rest for the next
+// POLLOUT. Sockets stay blocking (subject), but poll() said there is room, so a small send
+// does not block: a client that does not read can no longer freeze the server.
+void	TCPServer::sendClientData(size_t *idx) {
+	auto it = players.find(pollFds[*idx].fd);
+	if (it == players.end() || !it->second) {
+		return ;
+	}
+	Player *player = it->second;
+	std::string_view out = player->get_unsent_output();
+	if (!out.empty()) {
+		size_t chunk = std::min(out.size(), (size_t)SEND_CHUNK);
+		ssize_t sent = send(pollFds[*idx].fd, out.data(), chunk, MSG_NOSIGNAL);
+		if (sent < 0) {
+			if (errno != EINTR) {
+				disconnectClient(idx);	// peer gone (EPIPE, ECONNRESET...)
+			}
+			return ;
+		}
+		player->consume_send_buffer(sent);
+	}
+	if (player->get_unsent_output().empty() && player->get_dead()) { //dead and notified: remove him
+		disconnectClient(idx);
+	}
 }
 
 void	TCPServer::readClientData(size_t *idx) {
@@ -91,10 +126,14 @@ void	TCPServer::readClientData(size_t *idx) {
 		disconnectClient(idx);
 	} else { //data received
 		// std::cout << "Received from clientFd " << pollFds[*idx].fd << ": [[" << buffer << "]]\n";
-		if (players[pollFds[*idx].fd]->get_state() == Player_States::Handshake) {
-			players[pollFds[*idx].fd]->pop_all_commands();
+		Player *pl = players[pollFds[*idx].fd];
+		// Only a client already waiting for a free slot of a full team (design choice: the AI
+		// waits for an egg to hatch) has its queue replaced: the new data is a new team name.
+		// A team name that was not tried yet must stay, even if more data arrives before the tick.
+		if (pl->get_state() == Player_States::Handshake && pl->handshakeNotified) {
+			pl->pop_all_commands();
 		}
-		players[pollFds[*idx].fd]->add_buffer_or_parse_msg(std::string(buffer));
+		pl->add_buffer_or_parse_msg(std::string(buffer, readBytes));
 	}
 }
 

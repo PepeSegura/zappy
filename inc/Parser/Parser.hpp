@@ -3,11 +3,13 @@
 # include <iostream>
 # include <vector>
 # include <string>
+# include <algorithm>
 
 # include "FlagParser.hpp"
 
 typedef std::vector<std::string> t_teams_names;
 # define GRAPHIC_NAME "GRAPHIC"
+# define DEFAULT_TIME_FREQ 100 // subject: "We choose by default, t=100"
 
 class Parser {
 	private:
@@ -49,5 +51,5 @@ class Parser {
 -y world height\n\
 -n team_name_1 team_name_2 ...\n\
 -c number of clients authorized at the beginning of the game\n\
--t time unit divider (the greater t is, the faster the game will go)\n\
+-t time unit divider (the greater t is, the faster the game will go), default 100\n\
 "

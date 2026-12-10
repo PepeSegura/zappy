@@ -11,6 +11,7 @@
 # include <utility>
 # include <cstdlib>
 # include <cstring>
+# include <cerrno>
 # include <iostream>
 # include <sstream>
 
@@ -20,6 +21,7 @@
 # include "Messages.hpp"
 
 # define MAX_CLIENTS 1024
+# define SEND_CHUNK 4096 // max bytes per send(): a blocking send this small does not block after POLLOUT
 
 typedef std::vector<pollfd>::iterator	poll_iterator;
 
@@ -40,6 +42,8 @@ class TCPServer {
 		void	createBindSocket(int port);
 		void	addToPoll(int fd, int flags);
 		void	addAdminToPoll();
+		void	updatePollEvents();
+		void	sendClientData(size_t *idx);
 
 	public:
 		TCPServer(int port, Game &);

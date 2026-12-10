@@ -61,7 +61,7 @@ int	parse_short_flag_arg(t_flag_parser *parser, t_flag *flag, char *short_flags,
             if (parser->pos + 1 >= parser->argc || parser->argv[parser->pos + 1][0] == '-')
             {
                 dprintf(2, "%s: option requires an argument -- '%c'\n", parser->argv[0], flag->short_name);
-                dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+                dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
                 cleanup_parser(parser);
                 exit(EXIT_FAILURE);
             }
@@ -81,7 +81,7 @@ int	parse_short_flag_arg(t_flag_parser *parser, t_flag *flag, char *short_flags,
         if (parser->pos + 1 >= parser->argc || parser->argv[parser->pos + 1][0] == '-')
         {
             dprintf(2, "%s: option requires an argument -- '%c'\n", parser->argv[0], flag->short_name);
-            dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+            dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
             cleanup_parser(parser);
             exit(EXIT_FAILURE);
         }
@@ -123,14 +123,14 @@ void	parse_long_flag_arg(t_flag_parser *parser, t_flag *flag, char *new_arg)
                 if (flag->long_name)
                 {
                     dprintf(2, "%s: option '--%s' requires an argument\n", parser->argv[0], flag->long_name);
-                    dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+                    dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
                     cleanup_parser(parser);
                     exit(EXIT_FAILURE);
                 }
                 if (flag->short_name)
                 {
                     dprintf(2, "%s: option requires an argument -- '%c'\n", parser->argv[0], flag->short_name);
-                    dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+                    dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
                     cleanup_parser(parser);
                     exit(EXIT_FAILURE);
                 }
@@ -150,14 +150,14 @@ void	parse_long_flag_arg(t_flag_parser *parser, t_flag *flag, char *new_arg)
             if (flag->long_name)
             {
                 dprintf(2, "%s: option '--%s' requires an argument\n", parser->argv[0], flag->long_name);
-                dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+                dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
                 cleanup_parser(parser);
                 exit(EXIT_FAILURE);
             }
             if (flag->short_name)
             {
                 dprintf(2, "%s: option requires an argument -- '%c'\n", parser->argv[0], flag->short_name);
-                dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+                dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
                 cleanup_parser(parser);
                 exit(EXIT_FAILURE);
             }
@@ -202,7 +202,7 @@ void	parse(t_flag_parser *parser)
             if (!flag)
             {
                 dprintf(2, "%s: unrecognized option '--%s'\n", parser->argv[0], name);
-                dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+                dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
                 cleanup_parser(parser);
                 exit(EXIT_FAILURE);
             }
@@ -216,7 +216,7 @@ void	parse(t_flag_parser *parser)
                 if (!flag)
                 {
                     dprintf(2, "%s: invalid option -- '%c'\n", parser->argv[0], short_flags[i]);
-                    dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", parser->argv[0], parser->argv[0]);
+                    dprintf(2, "Try '%s --help' for more information.\n", parser->argv[0]);
                     cleanup_parser(parser);
                     exit(EXIT_FAILURE);
                 }

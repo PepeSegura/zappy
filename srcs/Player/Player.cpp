@@ -137,6 +137,11 @@ void	Player::pop_all_commands() {
 	this->handshakeNotified = false;
 }
 
+void	Player::rehash_queue() {
+	for (Command_Data &cmd : this->command_queue)
+		cmd.cmd = hashString(cmd.cmd_name, this->graphic_client);
+}
+
 /*_____GETTERS_____*/
 
 bool	Player::is_graphic_client() const
@@ -155,7 +160,7 @@ std::string	Player::get_recv_buffer() const
 	return (this->recv_buffer);
 }
 
-std::string	Player::get_send_buffer() const
+const std::string	&Player::get_send_buffer() const
 {
 	return (this->send_buffer);
 }
@@ -282,6 +287,26 @@ void	Player::set_recv_buffer(std::string &buffer)
 void	Player::clear_send_buffer(void)
 {
 	this->send_buffer = "";
+	this->send_offset = 0;
+}
+
+// Marks bytes as sent. Erasing the front of a big buffer at every send() would copy the
+// rest each time, so only an offset moves; the sent part is dropped once it is large.
+void	Player::consume_send_buffer(size_t sent)
+{
+	this->send_offset += sent;
+	if (this->send_offset >= this->send_buffer.size()) {
+		this->send_buffer.clear();
+		this->send_offset = 0;
+	} else if (this->send_offset > (1 << 20) && this->send_offset > this->send_buffer.size() / 2) {
+		this->send_buffer.erase(0, this->send_offset);
+		this->send_offset = 0;
+	}
+}
+
+std::string_view	Player::get_unsent_output() const
+{
+	return std::string_view(this->send_buffer).substr(this->send_offset);
 }
 
 void	Player::set_send_buffer(std::string buffer)
