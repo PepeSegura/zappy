@@ -111,12 +111,6 @@ void	TCPServer::sendClientData(size_t *idx) {
 	}
 }
 
-/*
-A
-voir
-
-*/
-
 void	TCPServer::readClientData(size_t *idx) {
 	char	buffer[4096];
 					
