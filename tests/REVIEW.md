@@ -8,12 +8,18 @@ Branch `tests-and-review`. Reviewed against `en.subject.pdf` (v4.1) and the GFX 
 make            # server (built with -fsanitize=address, as in the original Makefile)
 make unit       # tests/unit/*.cpp  -> ./unit_tests   (white-box, links the server objects)
 make integration# tests/integration/test_server.py   (starts ./server, simulates AI + GFX clients)
-make test       # both
+make test       # both + HTML report of the failures: test-results/report.html
 ./unit_tests expulse                                   # filter by name
 python3 tests/integration/test_server.py graphic_      # filter by name
 ```
 
-Current result: **unit 46 passed / 16 failed**, **integration 20 passed / 13 failed / 5 warnings**.
+The report groups the failing tests by bug and shows, for each one, the test output, the
+current code that broke (highlighted excerpts) and a possible fix. The bug knowledge it uses
+is in `tests/report_bugs.py`: when you find a new bug, add an entry there.
+
+Result at the time of the review: **unit 46 passed / 16 failed**, **integration 20 passed / 13 failed / 5 warnings**
+(after merging `main` on 2026-12-10: unit 14 failed, integration 13 failed; `remove_incantation` and
+stdin `POLLHUP` were fixed upstream).
 Every failing test documents a bug below. No production code was changed.
 
 ## Critical (crash, freeze, or rule of the subject broken)
