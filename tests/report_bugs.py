@@ -405,22 +405,26 @@ for (Player *other : map[p->get_y()][p->get_x()].get_players_list())
     {
         "id": "full-team",
         "priority": "P1",
-        "title": "Connecting to a full team leaves the client waiting forever",
-        "tests": ["handshake_team_full_gets_answer", "handshake_full_team_gets_an_answer"],
-        "why": "When the team has no free slot `try2handshake` does nothing (the answer is commented "
-               "out), the command stays in the queue and the client never gets a reply.",
+        "title": "Connecting to a full team: invalid answer or the client is lost",
+        "tests": ["handshake_team_full_gets_answer", "handshake_full_team_gets_an_answer",
+                  "handshake_full_team_waits_for_an_egg", "handshake_waiting_client_can_switch_team"],
+        "why": "The subject does not say what to do when the team is full. Answering at once, closing, "
+               "or keeping the client waiting until an egg hatches (this project's choice) are all "
+               "fine; this fails when the answer is invalid, the team name is dropped, or the "
+               "waiting client never gets in / cannot switch team.",
         "scope": [
             {"file": "srcs/Game/Game.cpp", "anchors": ["if (teams[p->get_current_command().cmd_name].get_avail_conns() > 0) {"]},
             {"file": "srcs/Game/Game.cpp", "anchors": ["/* if (!p->handshakeNotified) { // opcion 1 comentar"],
              "after": 5, "note": "answer commented out"},
         ],
-        "fix": "Answer `0` (no slot) or `ko` and close the connection.",
-        "patch": """    }
-    // team full
-    p->set_send_buffer("0\\n");
-    p->pop_command();
-    p->set_dead(true);          // disconnected after the buffer is flushed
-}""",
+        "fix": "Keep the team name queued and mark the client as waiting; only a client that is "
+               "already waiting has its queue replaced by new data (a new team name).",
+        "patch": """// Game::try2handshake, team full:
+    p->handshakeNotified = true;      // waiting for a free slot
+
+// TCPServer::readClientData:
+    if (pl->get_state() == Player_States::Handshake && pl->handshakeNotified)
+        pl->pop_all_commands();       // a new team name replaces the old one""",
     },
     {
         "id": "voir-format",

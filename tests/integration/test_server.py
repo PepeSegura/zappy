@@ -299,13 +299,59 @@ def handshake_invalid_team_is_rejected(srv):
 
 @test(dict(clients=1))
 def handshake_team_full_gets_answer(srv):
-    player(srv, "A")
+    # The subject does not say what to do when the team is full. Valid: answer at once,
+    # close the connection, or keep the client waiting (connection open) until a slot frees
+    # up (handshake_full_team_waits_for_an_egg checks that the wait ends).
+    a = player(srv, "A")
     c = Client(srv)
     c.expect("BIENVENUE")
     c.sendline("A")
-    line = c.readline(2)
-    check(line is not None or c.closed,
-          "client connecting to a full team gets no answer and is left hanging forever")
+    line = c.readline(1)
+    if line is not None:
+        check(re.fullmatch(r"\d+|ko", line), f"invalid answer to a full team: {line!r}")
+    a.sendline("inventaire")
+    check(INV_RE.fullmatch(a.readline(2) or ""), "other players are not served while a client waits")
+
+
+def waits_on_full_team(srv, team):
+    """Connects to a full team; True if the server keeps the client waiting (no answer)."""
+    c = Client(srv)
+    c.expect("BIENVENUE")
+    c.sendline(team)
+    waiting = c.readline(0.3) is None and not c.closed
+    return c, waiting
+
+
+@test(dict(clients=1, freq=1000))
+def handshake_full_team_waits_for_an_egg(srv):
+    # Design choice of this project: a client of a full team waits, without sending its team
+    # name again, and gets in as soon as an egg of that team hatches (fork 42/t + 600/t).
+    a = player(srv, "A")
+    c, waiting = waits_on_full_team(srv, "A")
+    if not waiting:
+        warn_if_not(False, "the server does not keep clients of a full team waiting: test not applicable")
+    check(cmd(a, "fork", 1) == "ok", "fork")
+    nb = c.readline(2)
+    check(nb is not None and re.fullmatch(r"\d+", nb),
+          f"the waiting client did not get in when the egg hatched (got {nb!r})")
+    check(c.readline(1) == f"{srv.width} {srv.height}", "map size after the wait")
+    c.sendline("inventaire")
+    check(INV_RE.fullmatch(c.readline(1) or ""), "the client that waited cannot play")
+
+
+@test(dict(teams=("A", "B"), clients=1, freq=100))
+def handshake_waiting_client_can_switch_team(srv):
+    # While waiting on a full team, a new team name replaces the old one.
+    player(srv, "A")
+    c, waiting = waits_on_full_team(srv, "A")
+    if not waiting:
+        warn_if_not(False, "the server does not keep clients of a full team waiting: test not applicable")
+    c.sendline("B")
+    nb = c.readline(1)
+    check(nb is not None and re.fullmatch(r"\d+", nb), f"switching to team B while waiting: got {nb!r}")
+    check(c.readline(1) == f"{srv.width} {srv.height}", "map size after switching team")
+    c.sendline("inventaire")
+    check(INV_RE.fullmatch(c.readline(1) or ""), "the client cannot play after switching team")
 
 
 @test(dict(freq=1))
@@ -1075,7 +1121,7 @@ def command_line_port_in_use(_):
 # test again alone, after the others.
 TIMING_TESTS = {
     "action_durations", "fork_takes_42_time_units", "incantation_level1", "player_dies_of_hunger",
-    "gfx_fork_egg_lifecycle", "gfx_sst_changes_the_game_speed", "gfx_player_death_sends_pdi",
+    "gfx_fork_egg_lifecycle", "handshake_full_team_waits_for_an_egg", "gfx_sst_changes_the_game_speed", "gfx_player_death_sends_pdi",
     "slow_graphic_client_does_not_freeze_server", "no_active_wait", "server_stops_cleanly_on_signals",
 }
 SERVER_MAY_EXIT = ("server_runs_without_terminal", "server_stops_cleanly_on_signals")
