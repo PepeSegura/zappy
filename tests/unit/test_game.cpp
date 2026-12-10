@@ -1,3 +1,5 @@
+#include <sys/wait.h>
+#include <unistd.h>
 #include "helpers.hpp"
 
 /* ===================== Expulse ===================== */
@@ -631,6 +633,19 @@ TEST(resources_are_generated_on_every_kind) {
 }
 
 TEST(team_duplicate_names) {
+	// Rejecting '-n A A' at start-up (exit with an error) is the expected fix: try it in a
+	// child process so the exit does not end this test.
+	fflush(nullptr);
+	pid_t pid = fork();
+	if (pid == 0) {
+		make_game(5, 5, {"A", "A"}, 2);
+		_exit(0);
+	}
+	int status = 0;
+	waitpid(pid, &status, 0);
+	if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+		return;   // duplicate names rejected
+	CHECK_MSG(WIFEXITED(status), "creating a game with duplicate team names crashed");
 	auto g = make_game(5, 5, {"A", "A"}, 2);
 	int eggs_on_map = 0;
 	for (auto &row : g->map) for (auto &t : row) eggs_on_map += t.get_players_list().size();
