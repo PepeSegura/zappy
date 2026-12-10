@@ -17,6 +17,10 @@ The report groups the failing tests by bug and shows, for each one, the test out
 current code that broke (highlighted excerpts) and a possible fix. The bug knowledge it uses
 is in `tests/report_bugs.py`: when you find a new bug, add an entry there.
 
+Each run is also appended to `.test-history.json` (local, not versioned). From it the report
+lists the tests fixed in the last 30 days (with the commits that touched the code in between)
+and marks tests that passed in the previous run as `NEW` failures. Delete the file to start over.
+
 Result at the time of the review: **unit 46 passed / 16 failed**, **integration 20 passed / 13 failed / 5 warnings**
 (after merging `main` on 2026-12-10: unit 14 failed, integration 13 failed; `remove_incantation` and
 stdin `POLLHUP` were fixed upstream).

@@ -18,8 +18,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from report_bugs import BUGS, by_test  # noqa: E402
+import report_history as hist  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HISTORY_FILE = os.path.join(ROOT, ".test-history.json")
+RECENT_DAYS = 30
 PRIO_ORDER = {"P0": 0, "P1": 1, "P2": 2, "?": 3}
 PRIO_TEXT = {"P0": "crash / forbidden", "P1": "game rules / protocol", "P2": "robustness", "?": "unknown"}
 REF_RE = re.compile(r"((?:srcs|inc|tests)/[\w./-]+\.(?:cpp|hpp|py)):(\d+)")
@@ -161,7 +164,9 @@ h2{margin:32px 0 12px;font-size:18px;border-bottom:1px solid var(--line);padding
 .meta{color:var(--mut)}.tiles{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
 .tile{border:1px solid var(--line);border-radius:8px;padding:10px 16px;min-width:130px;background:var(--card)}
 .tile b{display:block;font-size:22px}.tile.fail b{color:var(--fail)}.tile.warn b{color:var(--warn)}
-.tile.pass b{color:var(--pass)}
+.tile.pass b{color:var(--pass)}a.tile{color:inherit;text-decoration:none}a.tile:hover{border-color:var(--pass)}
+.badge.new{background:var(--fail);margin-left:6px}table.fixed td{vertical-align:top;font-size:13px}
+table.sum.fixed td:last-child{white-space:normal}
 table.sum{border-collapse:collapse;width:100%}table.sum td,table.sum th{border-bottom:1px solid var(--line);
 padding:4px 8px;text-align:left}table.sum a{color:inherit}table.sum td:last-child{white-space:nowrap;font-size:13px}
 .card{border:1px solid var(--line);border-radius:8px;margin:16px 0;overflow:hidden}
@@ -192,9 +197,20 @@ def md_inline(text):
     return re.sub(r"`([^`]+)`", lambda m: '<code class="i">%s</code>' % m.group(1), esc(text))
 
 
-def test_block(suite, t):
+def run_label(r):
+    d = hist.parse_date(r.get("date"))
+    return "%s · %s%s" % (d.strftime("%Y-%m-%d %H:%M") if d else "?", (r.get("commit") or "?")[:7],
+                          " + uncommitted changes" if r.get("dirty") else "")
+
+
+def test_block(suite, t, new=None):
+    passed = new.get("%s/%s" % (suite, t["name"])) if new else None
+    badge = (' <span class="badge new" title="passed in the run of %s">NEW</span>' % esc(run_label(passed))
+             if passed else "")
     out = ['<div class="test"><span class="st %s">%s</span> <span class="name">%s</span> '
-           '<span class="meta">(%s)</span>' % (t["status"], t["status"], esc(t["name"]), suite)]
+           '<span class="meta">(%s)</span>%s' % (t["status"], t["status"], esc(t["name"]), suite, badge)]
+    if passed:
+        out.append('<div class="meta">passed in the run of %s</div>' % esc(run_label(passed)))
     if t.get("detail"):
         out.append("<pre>%s</pre>" % esc(t["detail"].strip("\n")))
     src = test_source(suite, t["name"])
@@ -216,7 +232,78 @@ def detail_refs_html(tests, shown=()):
     return "".join(excerpt(rel, [ln], 3, 3, "stack frame from the failure output") for rel, ln in srv[:3])
 
 
-def bug_card(anchor_id, bug, tests):
+def fix_commits(info, files):
+    """Commits between the last failing run and the first passing one, touching the bug's files
+    when known (falls back to every commit of the range that changed server code)."""
+    a, b = info["last_bad"].get("commit"), info["first_good"].get("commit")
+    if not a or not b or a == b:
+        return []
+    fmt = ["log", "--no-merges", "--format=%h%x09%ad%x09%an%x09%s", "--date=short", "-n", "8", "%s..%s" % (a, b)]
+    out = git(*(fmt + ["--"] + files)) if files else ""
+    if not out:
+        out = git(*(fmt + ["--", "srcs", "inc"]))
+    return [line.split("\t", 3) for line in out.splitlines() if line.count("\t") == 3]
+
+
+def fixed_section(fixed, cur, have_history):
+    bugs_of = by_test()
+    now = datetime.datetime.now().astimezone()
+    groups = {}
+    for key, info in fixed.items():
+        d = hist.parse_date(info["first_good"].get("date"))
+        try:
+            if d and (now - d).days > RECENT_DAYS:
+                continue
+        except TypeError:  # naive date in an old history file
+            pass
+        suite, name = key.split("/", 1)
+        bug = bugs_of.get(name)
+        groups.setdefault(bug["id"] if bug else key, (bug, []))[1].append((suite, name, info))
+
+    h = ["<h2>Recently fixed</h2>"]
+    if not groups:
+        h.append('<p class="meta">%s</p>' % (
+            "No test went from failing to passing in the last %d days." % RECENT_DAYS if have_history else
+            "No run history yet (<code class=\"i\">.test-history.json</code>): from the next "
+            "<code class=\"i\">make test</code> on, tests that start passing are listed here."))
+        return "".join(h), 0
+
+    def newest(item):
+        return max(i["first_good"].get("date") or "" for _, _, i in item[1][1])
+
+    h.append('<p class="meta">Tests that failed in an earlier <code class="i">make test</code> and pass now '
+             '(last %d days, from <code class="i">.test-history.json</code>).</p>' % RECENT_DAYS)
+    h.append('<table class="sum fixed"><tr><th>Bug</th><th>Tests now passing</th><th>Fixed in</th>'
+             '<th>Commits that touched the code</th></tr>')
+    for key, (bug, items) in sorted(groups.items(), key=newest, reverse=True):
+        prio = bug["priority"] if bug else "?"
+        title = md_inline(bug["title"]) if bug else "<span class=name>%s</span>" % esc(items[0][1])
+        if bug:
+            still = [t for t in bug["tests"] for k, st in cur["status"].items()
+                     if k.split("/", 1)[1] == t and st != "PASS"]
+            if still:
+                title += '<div class="meta">partly fixed — still failing: %s</div>' % esc(", ".join(still))
+        tests = "<br>".join('<span class="st %s">%s</span>→<span class="st PASS">PASS</span> %s'
+                            % (i["was"], i["was"], esc(n)) for _, n, i in items)
+        info = items[0][2]
+        when = "first pass: %s<br><span class=meta>last fail: %s</span>" % (
+            esc(run_label(info["first_good"])), esc(run_label(info["last_bad"])))
+        files = sorted({s["file"] for s in bug["scope"]}) if bug else []
+        commits = fix_commits(info, files)
+        if commits:
+            ctext = "<br>".join('<code class="i">%s</code> %s <span class=meta>(%s, %s)</span>'
+                                % (esc(c[0]), esc(c[3]), esc(c[2]), esc(c[1])) for c in commits)
+        elif info["first_good"].get("dirty"):
+            ctext = '<span class=meta>uncommitted changes</span>'
+        else:
+            ctext = '<span class=meta>no commit in between (flaky test?)</span>'
+        h.append('<tr><td><span class="badge %s">%s</span>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'
+                 % (prio, prio, title, tests, when, ctext))
+    h.append("</table>")
+    return "".join(h), len(groups)
+
+
+def bug_card(anchor_id, bug, tests, new=None):
     prio = bug["priority"] if bug else "?"
     worst = "FAIL" if any(t["status"] == "FAIL" for _, t in tests) else "WARN"
     title = bug["title"] if bug else tests[0][1]["name"]
@@ -224,7 +311,7 @@ def bug_card(anchor_id, bug, tests):
          '<h3>%s</h3> <span class="st %s">%s</span></header><section>'
          % (esc(anchor_id), prio, prio, md_inline(title), worst, worst)]
     h.append("<h4>Failing tests</h4>")
-    h += [test_block(s, t) for s, t in tests]
+    h += [test_block(s, t, new) for s, t in tests]
     h.append("<h4>Scope of the code that broke</h4>")
     if bug:
         h.append("<p>%s</p>" % md_inline(bug["why"]))
@@ -247,8 +334,12 @@ def bug_card(anchor_id, bug, tests):
     return "".join(h)
 
 
-def build(unit, integ):
+def build(unit, integ, runs):
     results = [("unit", t) for t in unit] + [("integration", t) for t in integ]
+    dirty_flag = bool(git("status", "--porcelain", "--untracked-files=no"))
+    cur = hist.make_run(results, git("rev-parse", "HEAD"), dirty_flag)
+    fixed, new = hist.analyse(runs, cur)
+    fixed_html, nfixed = fixed_section(fixed, cur, bool(runs))
     bugs_of = by_test()
     groups = {}  # key -> (bug, [(suite, test)])
     for suite, t in results:
@@ -277,7 +368,7 @@ def build(unit, integ):
 
     commit = git("log", "-1", "--format=%h %s")
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
-    dirty = " (uncommitted changes)" if git("status", "--porcelain", "--untracked-files=no") else ""
+    dirty = " (uncommitted changes)" if dirty_flag else ""
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
     h = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
@@ -287,8 +378,10 @@ def build(unit, integ):
              % (esc(now), esc(branch), esc(commit), esc(dirty)))
     h.append('<div class="tiles"><div class="tile fail"><b>%d</b>failing tests</div>'
              '<div class="tile fail"><b>%d</b>bugs behind them</div>'
-             '<div class="tile warn"><b>%d</b>warnings</div><div class="tile pass"><b>%d</b>passing</div></div>'
-             % (tot["FAIL"], len(failing), tot["WARN"], tot["PASS"]))
+             '<div class="tile warn"><b>%d</b>warnings</div><div class="tile pass"><b>%d</b>passing</div>'
+             '<a class="tile pass" href="#recently-fixed"><b>%d</b>recently fixed</a>'
+             '<div class="tile fail"><b>%d</b>new failures</div></div>'
+             % (tot["FAIL"], len(failing), tot["WARN"], tot["PASS"], nfixed, len(new)))
     h.append('<table class="sum"><tr><th>Suite</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>')
     for suite, c in counts.items():
         h.append("<tr><td>%s</td><td>%d</td><td>%d</td><td>%d</td></tr>" % (suite, c["PASS"], c["WARN"], c["FAIL"]))
@@ -304,17 +397,22 @@ def build(unit, integ):
                         "<br>".join('<span class="st %s">%s</span> %s' % (t["status"], t["status"][0], esc(t["name"]))
                                     for _, t in tests)))
         h.append("</table>")
-        h += [bug_card(k, b, ts) for k, (b, ts) in failing]
     else:
         h.append('<h2>Failures</h2><div class="ok">No failing tests.</div>')
+
+    h.append('<div id="recently-fixed">%s</div>' % fixed_html)
+
+    if failing:
+        h.append("<h2>Failure details</h2>")
+        h += [bug_card(k, b, ts, new) for k, (b, ts) in failing]
 
     if warning:
         h.append("<h2>Warnings</h2><p class=meta>Behaviour that differs from the subject or is fragile, "
                  "but does not break a client on its own.</p>")
-        h += [bug_card(k, b, ts) for k, (b, ts) in warning]
+        h += [bug_card(k, b, ts, new) for k, (b, ts) in warning]
 
     h.append("</main></body></html>")
-    return "\n".join(h), tot, len(failing)
+    return "\n".join(h), tot, len(failing), cur, nfixed, len(new)
 
 
 def link(path):
@@ -334,12 +432,15 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--strict", action="store_true", help="exit 1 when a test failed")
     a = ap.parse_args()
-    doc, tot, nbugs = build(load(a.unit, "unit"), load(a.integration, "integration"))
+    runs = hist.load(HISTORY_FILE)
+    doc, tot, nbugs, cur, nfixed, nnew = build(load(a.unit, "unit"), load(a.integration, "integration"), runs)
     out = os.path.abspath(a.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(doc)
-    print("\n%d passed, %d warnings, %d failed (%d bugs)" % (tot["PASS"], tot["WARN"], tot["FAIL"], nbugs))
+    hist.save(HISTORY_FILE, runs, cur)
+    print("\n%d passed, %d warnings, %d failed (%d bugs), %d recently fixed, %d new failures"
+          % (tot["PASS"], tot["WARN"], tot["FAIL"], nbugs, nfixed, nnew))
     print("Report: %s" % link(out))
     return 1 if a.strict and tot["FAIL"] else 0
 
