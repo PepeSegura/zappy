@@ -224,6 +224,12 @@ bool Game::get_end() const {
 	return this->end;
 }
 
+int Game::ms_until_next_tick() const {
+	auto left = (this->last_tick + this->tick_interval) - std::chrono::high_resolution_clock::now();
+	auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(left).count();
+	return ms > 0 ? (int)ms : 0;
+}
+
 void Game::run_tick() {
 	static uint8_t ticks_count = 0;
 
@@ -283,6 +289,7 @@ void	Game::try2handshake(Player *p) {
 		p->set_handshake(true);
 		p->set_state(Player_States::Free);
 		p->pop_command();
+		p->rehash_queue();
 		p->set_send_buffer(welcome_graphic());
 		std::cout << "NEW GCLIENT WITH FD:" << p->get_sock_fd() << std::endl;
 		graphicfd_map[p->get_sock_fd()] = p;
@@ -358,7 +365,13 @@ void Game::handle_graphic_client(Player *graphic_client) {
 		std::cout << "Executing graphic command " << cmd.cmd_name
 		<< " (enum: " << std::to_string(cmd.cmd) << ") with args: ("
 		<< cmd.args << ") for graphic client with fd " << std::to_string(graphic_client->get_sock_fd()) << "\n";
-		graphic_client->set_send_buffer((this->*g_handlers[cmd.cmd])(graphic_client));
+
+		auto handler = g_handlers.find(cmd.cmd);
+		if (handler == g_handlers.end() || handler->second == nullptr) {
+			graphic_client->set_send_buffer("suc\n");
+		} else {
+			graphic_client->set_send_buffer((this->*(handler->second))(graphic_client));
+		}
 		std::cout << "AFTER HANDLER\n";
 		graphic_client->pop_command();
 	}

@@ -119,6 +119,7 @@ class Player
 		Command_Data	get_current_command() const;
 		void			pop_command();
 		void			pop_all_commands();
+		void			rehash_queue();
 
 		void		Eat();
 		void		Avance();

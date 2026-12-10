@@ -1,6 +1,9 @@
 #include "TCPServer.hpp"
 
 void	TCPServer::addAdminToPoll() {
+	if (isatty(STDIN_FILENO) == false) {
+		return ;
+	}
 	int	fd = STDIN_FILENO;
 	addToPoll(fd, POLLIN);
 	game.add_player_to_fdmap(fd, new Player(&this->game));

@@ -21,7 +21,7 @@ TCPServer::~TCPServer() {
 }
 
 void	TCPServer::inputOutputComms() { //manages network comms with clients through buffers
-	int	pollRet = poll(pollFds.data(), pollFds.size(), 0);
+	int	pollRet = poll(pollFds.data(), pollFds.size(), game.ms_until_next_tick());
 	if (pollRet == -1)
 	{
 		if (errno == EINTR) {
@@ -70,8 +70,7 @@ void	TCPServer::acceptClient() {
 		game.add_player_to_fdmap(clientFd, new Player(&this->game));
 		players = game.get_players_map();
 		players[clientFd]->set_sock_fd(clientFd);
-		std::string tmp = "BIENVENUE\n";
-		players[clientFd]->set_send_buffer(tmp);
+		players[clientFd]->set_send_buffer("BIENVENUE\n");
 		return ;
 	}
 	std::cerr << "Error: server: too many clients.\n";

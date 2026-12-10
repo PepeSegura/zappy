@@ -88,12 +88,18 @@ void Parser:: setTeams(t_flag_parser *flags, int pos_flag) {
 	size_t count = flags->flags[pos_flag].args_count;
 	for (size_t i = 0; i < count; i++)
 	{
-		if (flags->flags[pos_flag].args[i] == std::string(GRAPHIC_NAME)) {
-			std::cerr << "server: \"" << flags->flags[pos_flag].args[i] << "\" invalid team name" << std::endl;
+		std::string team_name = flags->flags[pos_flag].args[i];
+		if (team_name == std::string(GRAPHIC_NAME)) {
+			std::cerr << "server: \"" << team_name << "\" invalid team name" << std::endl;
 			cleanup_parser(flags);
 			exit(EXIT_FAILURE);
 		}
-		this->teams_names.push_back(flags->flags[pos_flag].args[i]);
+		if (std::find(this->teams_names.begin(), this->teams_names.end(), team_name) != this->teams_names.end()) {
+			std::cerr << "server: repeated team name \"" << team_name << "\"" << std::endl;
+			cleanup_parser(flags);
+			exit(EXIT_FAILURE);
+		}
+		this->teams_names.push_back(team_name);
 	}
 }
 
@@ -149,25 +155,36 @@ void Parser::settersParser(t_flag_parser *flags) {
 		setTeamsMembersLimit(flags, pos_flag);
 	} if ((pos_flag = check_flag(flags, 't', "time")) != -1)	{
 		setTimeFreq(flags, pos_flag);
+	} else {
+		std::cout << "server: using default time unit " << DEFAULT_TIME_FREQ << std::endl;
 	} if ((pos_flag = check_flag(flags, 'd', "debug")) != -1)	{
 		setDebug();
 	}
 
+	std::vector<std::string> missing;
+	if (this->port == -1)
+		missing.push_back("-p <port>             port number");
+	if (this->x == -1)
+		missing.push_back("-x <width>            world width");
+	if (this->y == -1)
+		missing.push_back("-y <height>           world height");
+	if (this->teams_names.empty())
+		missing.push_back("-n <team> [<team>]... team names");
+	if (this->teams_members_limit == -1)
+		missing.push_back("-c <nb>               number of clients authorized per team");
 
-	if (this->port == -1 ||
-		this->x == -1 || this->y == -1 ||
-		this->teams_names.empty() ||
-		this->teams_members_limit == -1 ||
-		this->time_freq == -1
-	) {
-		std::cerr << "server: missing arguments"<< std::endl;
-        dprintf(2, "Try '%s --help' or '%s --usage' for more information.\n", flags->argv[0], flags->argv[0]);
+	if (!missing.empty()) {
+		std::cerr << "server: missing " << (missing.size() == 1 ? "argument" : "arguments") << ":" << std::endl;
+		for (const std::string &arg : missing) {
+			std::cerr << "  " << arg << std::endl;
+		}
+		std::cerr << "Try '" << flags->argv[0] << " --help' for more information." << std::endl;
 		cleanup_parser(flags);
 		exit(EXIT_FAILURE);
 	}
 }
 
-Parser::Parser(int argc, char **argv) : port(-1), x(-1), y(-1), teams_names(), teams_members_limit(-1), time_freq(-1) {
+Parser::Parser(int argc, char **argv) : port(-1), x(-1), y(-1), teams_names(), teams_members_limit(-1), time_freq(DEFAULT_TIME_FREQ) {
 	t_flag available_flags[] = {
 		INIT_FLAG(0,	"help",		NO_ARG,		SINGLE_ARG),
 		INIT_FLAG('p',	"port",		NEED_ARG,	SINGLE_ARG),
@@ -182,7 +199,7 @@ Parser::Parser(int argc, char **argv) : port(-1), x(-1), y(-1), teams_names(), t
 	t_flag_parser flags = parser_init(available_flags, FLAGS_COUNT(available_flags), argc, argv);
 
 	parse(&flags);
-	print_parsed_flags(&flags);
+	// print_parsed_flags(&flags);
 	settersParser(&flags);
 	cleanup_parser(&flags);
 }

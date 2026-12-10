@@ -72,6 +72,7 @@ class Game
 
 		void					set_end(bool);
 		bool					get_end() const;
+		int 					ms_until_next_tick() const;
 		void					run_tick();
 
 		void					gen_item(int (Inventory::*getter)() const, void (Inventory::*adder)(int), Item);

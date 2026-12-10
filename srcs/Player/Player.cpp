@@ -137,6 +137,11 @@ void	Player::pop_all_commands() {
 	this->handshakeNotified = false;
 }
 
+void	Player::rehash_queue() {
+	for (Command_Data &cmd : this->command_queue)
+		cmd.cmd = hashString(cmd.cmd_name, this->graphic_client);
+}
+
 /*_____GETTERS_____*/
 
 bool	Player::is_graphic_client() const

@@ -115,10 +115,10 @@ Command hashPlayer(const std::string &str) {
 	if (str == "expulse") return Command::Expulse;
 	if (str == "broadcast") return Command::Broadcast;
 	if (str == "incantation") return Command::IncantationBgn;
-	if (str == "incantation_end") return Command::IncantationEnd;
+	// if (str == "incantation_end") return Command::IncantationEnd; // internal command, shouldn't be exposed to clients
 	if (str == "fork") return Command::Fork;
 	if (str == "connect_nbr") return Command::ConnectNbr;
-	if (str == "mort") return Command::Mort;
+	// if (str == "mort") return Command::Mort; // internal command, shouldn't be exposed to clients
 	return Command::Unknown;
 }
 
