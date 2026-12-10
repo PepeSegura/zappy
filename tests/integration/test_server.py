@@ -6,6 +6,7 @@ TCP exactly like AI clients and the graphic client (GFX) would.
     python3 tests/integration/test_server.py            # every test
     python3 tests/integration/test_server.py voir       # tests whose name contains "voir"
     python3 tests/integration/test_server.py --json results.json   # also write a JSON report
+    python3 tests/integration/test_server.py -j 1                  # one test at a time (default: in parallel)
 
 Each test runs against a fresh server. After every test the harness also checks
 that the server is still alive and that AddressSanitizer did not report anything.
@@ -62,21 +63,28 @@ def free_port():
 class Server:
     def __init__(self, width=10, height=10, teams=("A", "B"), clients=2, freq=100,
                  extra_args=(), keep_stdin=True, wait=True):
-        self.port = free_port()
-        self.logdir = tempfile.mkdtemp(prefix="zappy_it_")
-        self.out = open(os.path.join(self.logdir, "stdout.log"), "wb")
-        self.err_path = os.path.join(self.logdir, "stderr.log")
-        self.err = open(self.err_path, "wb")
-        args = [str(SERVER), "-p", str(self.port), "-x", str(width), "-y", str(height),
-                "-n", *teams, "-c", str(clients), "-t", str(freq), *extra_args]
-        env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:abort_on_error=0")
-        self.proc = subprocess.Popen(
-            args, cwd=ROOT, env=env,
-            stdin=subprocess.PIPE if keep_stdin else subprocess.DEVNULL,
-            stdout=self.out, stderr=self.err)
         self.width, self.height = width, height
-        if wait:
-            self.wait_ready()
+        for attempt in range(3):    # tests run in parallel: another server may grab the port
+            self.port = free_port()
+            self.logdir = tempfile.mkdtemp(prefix="zappy_it_")
+            self.out = open(os.path.join(self.logdir, "stdout.log"), "wb")
+            self.err_path = os.path.join(self.logdir, "stderr.log")
+            self.err = open(self.err_path, "wb")
+            args = [str(SERVER), "-p", str(self.port), "-x", str(width), "-y", str(height),
+                    "-n", *teams, "-c", str(clients), "-t", str(freq), *extra_args]
+            env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0:abort_on_error=0")
+            self.proc = subprocess.Popen(
+                args, cwd=ROOT, env=env,
+                stdin=subprocess.PIPE if keep_stdin else subprocess.DEVNULL,
+                stdout=self.out, stderr=self.err)
+            if not wait:
+                return
+            try:
+                self.wait_ready()
+                return
+            except TestFailure:
+                if attempt == 2 or self.alive() or "in use" not in self.stderr_text().lower():
+                    raise
 
     def wait_ready(self, timeout=30):
         deadline = time.time() + timeout
@@ -1062,6 +1070,52 @@ def command_line_port_in_use(_):
 # --------------------------------------------------------------------------- runner
 
 
+# Tests that measure durations or CPU time: under the load of the parallel run they may
+# fail without a real bug, so a failure or warning of these is confirmed by running the
+# test again alone, after the others.
+TIMING_TESTS = {
+    "action_durations", "fork_takes_42_time_units", "incantation_level1", "player_dies_of_hunger",
+    "gfx_fork_egg_lifecycle", "gfx_sst_changes_the_game_speed", "gfx_player_death_sends_pdi",
+    "slow_graphic_client_does_not_freeze_server", "no_active_wait", "server_stops_cleanly_on_signals",
+}
+SERVER_MAY_EXIT = ("server_runs_without_terminal", "server_stops_cleanly_on_signals")
+
+
+def run_one(index):
+    name, fn, kwargs, start = TESTS[index]
+    srv = None
+    status, detail = "PASS", ""
+    t0 = time.time()
+    try:
+        if start:
+            srv = Server(**kwargs)
+        fn(srv)
+    except TestFailure as e:
+        status, detail = "FAIL", str(e)
+    except TestWarning as e:
+        status, detail = "WARN", str(e)
+    except Exception as e:   # unexpected exception in the test = failure
+        status, detail = "FAIL", f"{type(e).__name__}: {e}\n" + traceback.format_exc(limit=2)
+    if srv is not None:
+        alive = srv.alive()
+        asan = srv.asan_report()
+        if not alive and name not in SERVER_MAY_EXIT:
+            status = "FAIL"
+            detail = (detail + "\n      " if detail else "") + f"server died: {srv.death_reason()}"
+        if asan:
+            status = "FAIL"
+            detail = (detail + "\n      " if detail else "") + "sanitizer report:\n" + asan
+        srv.stop()
+    return {"name": name, "status": status, "detail": detail, "seconds": round(time.time() - t0, 2)}
+
+
+def print_result(r, note=""):
+    print(f"[{r['status']}] {r['name']} ({r['seconds']:.1f}s){note}")
+    for line in r["detail"].splitlines():
+        print(f"      {line}")
+    sys.stdout.flush()
+
+
 def main():
     if not SERVER.exists():
         print(f"{SERVER} not found: run 'make' first")
@@ -1070,49 +1124,56 @@ def main():
     ap.add_argument("filter", nargs="?", help="only run tests whose name contains this text")
     ap.add_argument("--json", help="write a JSON report to this file")
     ap.add_argument("--list", action="store_true", help="print the test names (matching the filter) and exit")
+    ap.add_argument("-j", "--jobs", type=int, default=int(os.environ.get("JOBS", 0)) or min(8, os.cpu_count() or 1),
+                    help="tests run at the same time (default: number of CPUs, at most 8; -j 1 = one by one)")
     opts = ap.parse_args()
     flt = opts.filter
     if opts.list:
         print("\n".join(name for name, *_ in TESTS if not flt or flt in name))
         return 0
+    selected = [i for i, (name, *_) in enumerate(TESTS) if not flt or flt in name]
+    t_start = time.time()
+    by_index = {}
+    if opts.jobs <= 1 or len(selected) <= 1:
+        for i in selected:
+            by_index[i] = run_one(i)
+            print_result(by_index[i])
+    else:
+        import concurrent.futures
+        import multiprocessing
+        ctx = multiprocessing.get_context("fork")
+        with concurrent.futures.ProcessPoolExecutor(max_workers=opts.jobs, mp_context=ctx) as pool:
+            # the timing tests are the slowest ones: start them first so the run ends sooner
+            order = sorted(selected, key=lambda i: TESTS[i][0] not in TIMING_TESTS)
+            futures = {pool.submit(run_one, i): i for i in order}
+            for fut in concurrent.futures.as_completed(futures):
+                i = futures[fut]
+                try:
+                    by_index[i] = fut.result()
+                except Exception as e:   # the worker process itself died
+                    by_index[i] = {"name": TESTS[i][0], "status": "FAIL", "seconds": 0,
+                                   "detail": f"test runner process failed: {type(e).__name__}: {e}"}
+                print_result(by_index[i])
+        recheck = [i for i in selected if TESTS[i][0] in TIMING_TESTS and by_index[i]["status"] != "PASS"]
+        if recheck:
+            # again without the load of the other tests (only these few run at the same time)
+            print(f"\n---- {len(recheck)} timing test(s) did not pass under load: running them again without the others")
+            with concurrent.futures.ProcessPoolExecutor(max_workers=len(recheck), mp_context=ctx) as pool:
+                futures = {pool.submit(run_one, i): i for i in recheck}
+                for fut in concurrent.futures.as_completed(futures):
+                    i = futures[fut]
+                    try:
+                        by_index[i] = fut.result()
+                    except Exception:
+                        pass   # keep the first result
+                    print_result(by_index[i], "  (rerun)")
+    report = [by_index[i] for i in selected]
     results = {"PASS": [], "FAIL": [], "WARN": []}
-    report = []
-    for name, fn, kwargs, start in TESTS:
-        if flt and flt not in name:
-            continue
-        srv = None
-        status, detail = "PASS", ""
-        t0 = time.time()
-        try:
-            if start:
-                srv = Server(**kwargs)
-            fn(srv)
-        except TestFailure as e:
-            status, detail = "FAIL", str(e)
-        except TestWarning as e:
-            status, detail = "WARN", str(e)
-        except Exception as e:   # unexpected exception in the test = failure
-            status, detail = "FAIL", f"{type(e).__name__}: {e}\n" + traceback.format_exc(limit=2)
-        if srv is not None:
-            alive = srv.alive()
-            asan = srv.asan_report()
-            if not alive and name not in ("server_runs_without_terminal", "server_stops_cleanly_on_signals"):
-                status = "FAIL"
-                detail = (detail + "\n      " if detail else "") + f"server died: {srv.death_reason()}"
-            if asan:
-                status = "FAIL"
-                detail = (detail + "\n      " if detail else "") + "sanitizer report:\n" + asan
-            srv.stop()
-        results[status].append(name)
-        report.append({"name": name, "status": status, "detail": detail,
-                       "seconds": round(time.time() - t0, 2)})
-        print(f"[{status}] {name} ({time.time() - t0:.1f}s)")
-        if detail:
-            for line in detail.splitlines():
-                print(f"      {line}")
-        sys.stdout.flush()
+    for r in report:
+        results[r["status"]].append(r["name"])
     print(f"\n==== Integration tests: {len(results['PASS'])} passed, "
-          f"{len(results['WARN'])} warnings, {len(results['FAIL'])} failed ====")
+          f"{len(results['WARN'])} warnings, {len(results['FAIL'])} failed "
+          f"({time.time() - t_start:.1f}s, {max(1, opts.jobs)} jobs) ====")
     for n in results["FAIL"]:
         print(f"  failed: {n}")
     for n in results["WARN"]:

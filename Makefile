@@ -83,6 +83,7 @@ list: $(NAME) $(TEST_NAME)
 # (exits 0 even with failing tests; run tests/html_report.py with --strict to get exit 1)
 test: $(NAME) $(TEST_NAME)
 	@mkdir -p test-results
+	@$(RM) test-results/unit.json test-results/integration.json   # never report an old run
 	-@$(TEST_ENV) ./$(TEST_NAME) --json test-results/unit.json $(T)
 	-@python3 tests/integration/test_server.py --json test-results/integration.json $(T)
 	@python3 tests/html_report.py --unit test-results/unit.json --integration test-results/integration.json --out test-results/report.html
