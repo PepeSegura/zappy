@@ -1,0 +1,2 @@
+# Store every text file with LF line endings, whatever the editor or OS.
+* text=auto eol=lf
