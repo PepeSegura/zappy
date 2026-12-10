@@ -225,13 +225,15 @@ while (!game.get_end() && !g_stop_signal) { ... }""",
     # ------------------------------------------------------------------ P1
     {
         "id": "deplacement-number",
-        "priority": "P1",
-        "title": "deplacement sends N/S/E/W instead of the square number",
+        "priority": "P2",
+        "title": "deplacement sends an absolute N/S/E/W (subject is ambiguous)",
         "tests": ["expulse_message_uses_direction_number", "expulse_pushes_everybody_with_number"],
         "detail_re": r"square number|deplacement \d",
-        "why": "The subject says `deplacement <K>` where K is the direction the player comes from, "
-               "numbered like broadcast (1 = front, then counter-clockwise) and relative to the "
-               "pushed player's orientation. The code sends an absolute cardinal letter.",
+        "why": "Not a hard requirement: the subject only says K is 'the direction of the square "
+               "where the player comes from'. Same letter K as broadcast's square number, and a "
+               "player never learns its absolute orientation (it hatches oriented at random), so "
+               "an absolute N/S/E/W is hard for the AI to use. A number relative to the pushed "
+               "player, like broadcast, is the safer reading.",
         "scope": [
             {"file": "srcs/Game/Handlers/Expulse.cpp",
              "anchors": ['comming_from = "S";', 'comming_from = "W";', 'coming_from = "S";', 'coming_from = "W";'],

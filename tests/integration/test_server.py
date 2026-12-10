@@ -444,7 +444,10 @@ def expulse_pushes_everybody_with_number(srv):
     check(got_b is not None and got_c is not None,
           f"every player on the tile must receive 'deplacement' (b={got_b!r}, c={got_c!r})")
     for got in (got_b, got_c):
-        check(re.fullmatch(r"deplacement [1-8]", got), f"subject format is 'deplacement <K>' with K a square number: {got!r}")
+        check(re.fullmatch(r"deplacement \S+", got), f"subject format is 'deplacement <K>': {got!r}")
+    for got in (got_b, got_c):
+        warn_if_not(re.fullmatch(r"deplacement [1-8]", got),
+                    f"K is not a square number like broadcast: {got!r} (the subject does not say it must be)")
 
 
 @test(dict(width=1, height=1, clients=3))
