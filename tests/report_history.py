@@ -66,7 +66,9 @@ def analyse(runs, cur):
                 fixed[key] = {"was": s, "last_bad": r, "first_good": first_good}
                 break
         else:
-            for r in reversed(runs):
+            # a re-run with identical results is not a new state: compare with the run before it
+            prev = runs[:-1] if runs and runs[-1]["status"] == cur["status"] else runs
+            for r in reversed(prev):
                 s = r["status"].get(key)
                 if s is None:
                     continue

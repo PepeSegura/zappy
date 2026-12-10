@@ -188,6 +188,21 @@ table.code tr.hit{background:var(--hit)}table.code tr.hit td.ln{color:var(--fg);
 .loc.gone{color:var(--warn)}.note{color:var(--mut);font-family:-apple-system,Segoe UI,sans-serif}
 .test{margin:8px 0}.test .name{font:13px ui-monospace,Menlo,Consolas,monospace}
 details>summary{cursor:pointer;color:var(--mut)}code.i{background:var(--code);padding:0 4px;border-radius:4px}
+html{scroll-behavior:smooth}[id]{scroll-margin-top:12px}body{padding-left:280px}
+nav.side{position:fixed;top:0;left:0;bottom:0;width:280px;overflow-y:auto;background:var(--card);
+border-right:1px solid var(--line);padding:16px 10px 40px;font-size:13px}
+nav.side .brand{font-weight:700;font-size:15px;padding:0 8px 10px}
+nav.side a{display:block;color:var(--fg);text-decoration:none;padding:3px 8px;border-radius:6px;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav.side a:hover{background:var(--line)}nav.side a.active{background:var(--line);font-weight:600}
+nav.side .grp{margin-top:14px;font-weight:600}nav.side details{margin:2px 0 0 4px}
+nav.side summary{padding:2px 0;color:var(--mut)}nav.side summary a{display:inline-block;width:calc(100% - 16px);
+vertical-align:middle}nav.side a.bug{padding-left:22px;color:var(--mut)}nav.side a.bug.active{color:var(--fg)}
+nav.side .cnt{float:right;color:var(--mut);font-weight:400}nav.side .cnt.hot{color:var(--fail);font-weight:700}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.dot.FAIL{background:var(--fail)}.dot.WARN{background:var(--warn)}
+h3.prio{margin:24px 0 4px;font-size:15px}
+@media (max-width:1000px){nav.side{display:none}body{padding-left:0}}
 .ok{padding:24px;border:1px solid var(--pass);border-radius:8px;color:var(--pass);font-weight:600}
 """
 
@@ -334,6 +349,95 @@ def bug_card(anchor_id, bug, tests, new=None):
     return "".join(h)
 
 
+PRIO_ID = {"P0": "P0", "P1": "P1", "P2": "P2", "?": "unknown"}
+
+# highlights the side menu entry of the section on screen
+JS = """
+(function(){
+  var links = {};
+  document.querySelectorAll('nav.side a[href^="#"]').forEach(function(a){
+    (links[a.getAttribute('href').slice(1)] = links[a.getAttribute('href').slice(1)] || []).push(a);
+  });
+  var targets = Object.keys(links).map(function(id){ return document.getElementById(id); })
+                      .filter(Boolean);
+  function update(){
+    var cur = null, best = -Infinity;   // the section header closest above the top of the screen
+    targets.forEach(function(t){
+      var top = t.getBoundingClientRect().top;
+      if (top < 120 && top > best) { best = top; cur = t; }
+    });
+    document.querySelectorAll('nav.side a.active').forEach(function(a){ a.classList.remove('active'); });
+    if (!cur) return;
+    links[cur.id].forEach(function(a){
+      a.classList.add('active');
+      var d = a.closest('details'); if (d) d.open = true;
+      var r = a.getBoundingClientRect(), n = a.closest('nav').getBoundingClientRect();
+      if (r.top < n.top || r.bottom > n.bottom) a.scrollIntoView({block: 'nearest'});
+    });
+  }
+  window.addEventListener('scroll', update, {passive: true});
+  update();
+})();
+"""
+
+
+def plain(text):
+    return esc(text.replace("`", ""))
+
+
+def side_menu(failing, warning, new, nfixed, card_of):
+    new_cards = {card_of.get(k) for k in new}
+
+    def bug_links(items):
+        out = []
+        for k, (b, ts) in items:
+            worst = "FAIL" if any(t["status"] == "FAIL" for _, t in ts) else "WARN"
+            title = b["title"] if b else ts[0][1]["name"]
+            out.append('<a class="bug" href="#%s" title="%s"><i class="dot %s"></i>%s%s</a>'
+                       % (esc(k), plain(title), worst, plain(title),
+                          '<span class="badge new">NEW</span>' if k in new_cards else ""))
+        return "".join(out)
+
+    h = ['<nav class="side"><div class="brand">Zappy test report</div>',
+         '<a href="#summary">Summary</a>',
+         '<a href="#new-failures">New failures<span class="cnt%s">%d</span></a>' % (" hot" if new else "", len(new)),
+         '<a href="#recently-fixed">Recently fixed<span class="cnt">%d</span></a>' % nfixed,
+         '<div class="grp"><a href="#failures">Failures<span class="cnt">%d</span></a></div>' % len(failing)]
+    for prio in ("P0", "P1", "P2", "?"):
+        items = [(k, v) for k, v in failing if (v[0]["priority"] if v[0] else "?") == prio]
+        if items:
+            h.append('<details open><summary><a href="#prio-%s"><span class="badge %s">%s</span>%s'
+                     '<span class="cnt">%d</span></a></summary>%s</details>'
+                     % (PRIO_ID[prio], prio, prio, PRIO_TEXT[prio], len(items), bug_links(items)))
+    h.append('<div class="grp"><a href="#warnings">Warnings<span class="cnt">%d</span></a></div>' % len(warning))
+    if warning:
+        h.append('<details><summary>show all</summary>%s</details>' % bug_links(warning))
+    h.append("</nav>")
+    return "".join(h)
+
+
+def new_section(new, cur, card_of, bugs_of, have_history):
+    h = ['<h2 id="new-failures">New failures</h2>']
+    if not new:
+        h.append('<p class="meta">%s</p>' % (
+            "No test that passed in the previous run fails now." if have_history else
+            "No run history yet: new failures are detected from the next <code class=\"i\">make test</code> on."))
+        return "".join(h)
+    h.append('<p class="meta">Tests that passed in the previous run that executed them and fail now.</p>'
+             '<table class="sum"><tr><th>Test</th><th>Now</th><th>Bug</th><th>Last pass</th></tr>')
+    for key, run in sorted(new.items()):
+        suite, name = key.split("/", 1)
+        bug = bugs_of.get(name)
+        st = cur["status"][key]
+        h.append('<tr><td><a href="#%s"><span class="name">%s</span></a> <span class="meta">(%s)</span></td>'
+                 '<td><span class="st %s">%s</span></td><td>%s</td><td>%s</td></tr>'
+                 % (esc(card_of.get(key, "")), esc(name), suite, st, st,
+                    md_inline(bug["title"]) if bug else '<span class="meta">unknown bug</span>',
+                    esc(run_label(run))))
+    h.append("</table>")
+    return "".join(h)
+
+
 def build(unit, integ, runs):
     results = [("unit", t) for t in unit] + [("integration", t) for t in integ]
     dirty_flag = bool(git("status", "--porcelain", "--untracked-files=no"))
@@ -371,16 +475,19 @@ def build(unit, integ, runs):
     dirty = " (uncommitted changes)" if dirty_flag else ""
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
+    card_of = {"%s/%s" % (s, t["name"]): k for k, (_, ts) in ordered for s, t in ts}
+
     h = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
          '<meta name="viewport" content="width=device-width,initial-scale=1">'
-         '<title>Zappy test report — %d failing</title><style>%s</style></head><body><main>' % (tot["FAIL"], CSS)]
-    h.append("<h1>Zappy test report</h1><div class=meta>%s · %s · %s%s</div>"
+         '<title>Zappy test report — %d failing</title><style>%s</style></head><body>' % (tot["FAIL"], CSS)]
+    h.append(side_menu(failing, warning, new, nfixed, card_of))
+    h.append('<main><h1 id="summary">Zappy test report</h1><div class=meta>%s · %s · %s%s</div>'
              % (esc(now), esc(branch), esc(commit), esc(dirty)))
-    h.append('<div class="tiles"><div class="tile fail"><b>%d</b>failing tests</div>'
-             '<div class="tile fail"><b>%d</b>bugs behind them</div>'
-             '<div class="tile warn"><b>%d</b>warnings</div><div class="tile pass"><b>%d</b>passing</div>'
+    h.append('<div class="tiles"><a class="tile fail" href="#failures"><b>%d</b>failing tests</a>'
+             '<a class="tile fail" href="#failure-details"><b>%d</b>bugs behind them</a>'
+             '<a class="tile warn" href="#warnings"><b>%d</b>warnings</a><div class="tile pass"><b>%d</b>passing</div>'
              '<a class="tile pass" href="#recently-fixed"><b>%d</b>recently fixed</a>'
-             '<div class="tile fail"><b>%d</b>new failures</div></div>'
+             '<a class="tile fail" href="#new-failures"><b>%d</b>new failures</a></div>'
              % (tot["FAIL"], len(failing), tot["WARN"], tot["PASS"], nfixed, len(new)))
     h.append('<table class="sum"><tr><th>Suite</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>')
     for suite, c in counts.items():
@@ -388,7 +495,7 @@ def build(unit, integ, runs):
     h.append("</table>")
 
     if failing:
-        h.append("<h2>Failures</h2><table class=sum><tr><th>Priority</th><th>Bug</th><th>Tests</th></tr>")
+        h.append("<h2 id=failures>Failures</h2><table class=sum><tr><th>Priority</th><th>Bug</th><th>Tests</th></tr>")
         for key, (bug, tests) in failing:
             prio = bug["priority"] if bug else "?"
             title = bug["title"] if bug else tests[0][1]["name"]
@@ -398,20 +505,31 @@ def build(unit, integ, runs):
                                     for _, t in tests)))
         h.append("</table>")
     else:
-        h.append('<h2>Failures</h2><div class="ok">No failing tests.</div>')
+        h.append('<h2 id=failures>Failures</h2><div class="ok">No failing tests.</div>')
 
+    h.append(new_section(new, cur, card_of, bugs_of, bool(runs)))
     h.append('<div id="recently-fixed">%s</div>' % fixed_html)
 
     if failing:
-        h.append("<h2>Failure details</h2>")
-        h += [bug_card(k, b, ts, new) for k, (b, ts) in failing]
+        h.append("<h2 id=failure-details>Failure details</h2>")
+        last_prio = None
+        for k, (b, ts) in failing:
+            prio = b["priority"] if b else "?"
+            if prio != last_prio:
+                h.append('<h3 class="prio" id="prio-%s"><span class="badge %s">%s</span>%s</h3>'
+                         % (PRIO_ID[prio], prio, prio, PRIO_TEXT[prio]))
+                last_prio = prio
+            h.append(bug_card(k, b, ts, new))
 
+    h.append("<h2 id=warnings>Warnings</h2>")
     if warning:
-        h.append("<h2>Warnings</h2><p class=meta>Behaviour that differs from the subject or is fragile, "
+        h.append("<p class=meta>Behaviour that differs from the subject or is fragile, "
                  "but does not break a client on its own.</p>")
         h += [bug_card(k, b, ts, new) for k, (b, ts) in warning]
+    else:
+        h.append('<p class="meta">No warnings.</p>')
 
-    h.append("</main></body></html>")
+    h.append("</main><script>%s</script></body></html>" % JS)
     return "\n".join(h), tot, len(failing), cur, nfixed, len(new)
 
 

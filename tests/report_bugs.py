@@ -148,7 +148,8 @@ int pollRet = poll(pollFds.data(), pollFds.size(), game.ms_until_next_tick());""
         "id": "expulse-iterator",
         "priority": "P0",
         "title": "expulse modifies the player list it is iterating",
-        "tests": ["expulse_pushes_every_player_on_the_tile", "expulse_pushes_everybody_with_number"],
+        "tests": ["expulse_pushes_every_player_on_the_tile", "expulse_pushes_everybody_with_number",
+                  "gfx_expulse_sends_pex_and_ppo"],
         "why": "The range-for walks `old_tile.get_players_list()` (a reference) and erases from it with "
                "`remove_player_from_team`. Erasing shifts the vector: one player out of two is "
                "skipped and the loop can read past `end()`.",
@@ -198,6 +199,28 @@ if (readBytes <= 0) {
     return true;
 }""",
     },
+    {
+        "id": "no-clean-shutdown",
+        "priority": "P2",
+        "title": "Ctrl+C / kill do not close the server cleanly",
+        "tests": ["server_stops_cleanly_on_signals"],
+        "why": "Without a handler, SIGINT/SIGTERM/SIGQUIT kill the process on the spot: sockets "
+               "are not closed and nothing is freed. Ctrl+D only exists when stdin is a terminal.",
+        "scope": [
+            {"file": "srcs/main.cpp", "anchors": ["while (!game.get_end()"], "before": 2, "after": 4},
+        ],
+        "fix": "Install a handler (sigaction, without SA_RESTART so poll() returns EINTR) that "
+               "only sets a flag, and leave the main loop when it is set.",
+        "patch": """static volatile sig_atomic_t g_stop_signal = 0;
+static void stop_handler(int sig) { g_stop_signal = sig; }
+
+struct sigaction sa = {};
+sa.sa_handler = stop_handler;            // sa_flags = 0: no SA_RESTART
+sigaction(SIGINT, &sa, NULL);
+sigaction(SIGTERM, &sa, NULL);
+
+while (!game.get_end() && !g_stop_signal) { ... }""",
+    },
     # ------------------------------------------------------------------ P1
     {
         "id": "deplacement-number",
@@ -208,10 +231,12 @@ if (readBytes <= 0) {
                "numbered like broadcast (1 = front, then counter-clockwise) and relative to the "
                "pushed player's orientation. The code sends an absolute cardinal letter.",
         "scope": [
-            {"file": "srcs/Game/Handlers/Expulse.cpp", "anchors": ['comming_from = "S";', 'comming_from = "W";'],
+            {"file": "srcs/Game/Handlers/Expulse.cpp",
+             "anchors": ['comming_from = "S";', 'comming_from = "W";', 'coming_from = "S";', 'coming_from = "W";'],
              "note": "absolute letters"},
             {"file": "srcs/Game/Handlers/Expulse.cpp",
-             "anchors": ['player->set_send_buffer("deplacement " + comming_from + "\\n");']},
+             "anchors": ['player->set_send_buffer("deplacement " + comming_from + "\\n");',
+                         'player->set_send_buffer("deplacement " + coming_from + "\\n");']},
         ],
         "fix": "Compute the side the push comes from relative to each pushed player's orientation.",
         "patch": """// push direction of p (dy, dx); the pushed player was hit from the opposite side
@@ -534,6 +559,49 @@ this->teams_names.push_back(name);""",
     p->clear_queue();
 }""",
     },
+    {
+        "id": "gfx-welcome-eggs",
+        "priority": "P1",
+        "title": "GUI welcome does not list the eggs laid by fork",
+        "tests": ["gfx_welcome_lists_laid_eggs"],
+        "why": "The protocol's monitor connection ends with `enw #e #n X Y` for each egg. The "
+               "welcome only lists 'players' that are disconnected *and* hatched: an egg laid by "
+               "`fork` (not hatched for 600/t) is missing, a disconnected ghost player is listed "
+               "as an egg, and #n is the egg's own number instead of the player that laid it.",
+        "scope": [
+            {"file": "srcs/Game/Game.cpp",
+             "anchors": ["if (player->get_disconnected() && player->is_hatched()) {"], "before": 3, "after": 3},
+        ],
+        "fix": "List every egg that no client took yet (`!get_handshake()`), and remember the "
+               "parent's number when `fork` creates the egg.",
+        "patch": """// Player: int parent_id = -1;   set in Game::_Fork: egg->parent_id = p->get_id();
+for (auto &[teamname, team] : teams)
+    for (Player *egg : team.get_team_players())
+        if (!egg->get_handshake() && !egg->get_dead())
+            welcome += gr_egg_laid_by_player(egg->get_id(), egg->parent_id,
+                                             egg->get_y(), egg->get_x());""",
+    },
+    {
+        "id": "gfx-pfk-timing",
+        "priority": "P2",
+        "title": "pfk is sent at the end of the fork instead of the start",
+        "tests": ["gfx_fork_egg_lifecycle"],
+        "why": "The event table has two events: 'Fork' (`pfk #n`, when the player starts laying) "
+               "and 'End of the fork' (`enw`, 42/t later). Both are sent together when the fork "
+               "ends, so the monitor cannot show the player laying the egg.",
+        "scope": [
+            {"file": "srcs/Game/Handlers/Fork.cpp", "anchors": ["send2grclients(gr_player_fork(p->get_id()));"],
+             "after": 1},
+            {"file": "srcs/Game/Game.cpp", "anchors": ["void Game::try2start_action(Player *player) {"], "after": 7},
+        ],
+        "fix": "Send `pfk` when the fork action starts and keep `enw` in `_Fork`.",
+        "patch": """// Game::try2start_action, when the action starts
+if (player->get_current_command().cmd == Command::Fork)
+    send2grclients(gr_player_fork(player->get_id()));
+
+// Game::_Fork
+-    send2grclients(gr_player_fork(p->get_id()));""",
+    },
     # ------------------------------------------------------------------ P2
     {
         "id": "is-empty",
@@ -572,6 +640,40 @@ if (incantation_lvl_reqs.find(p->get_level()) == incantation_lvl_reqs.end()) {
     p->set_send_buffer("ko\\n");
     return;
 }""",
+    },
+    {
+        "id": "expulse-eggs",
+        "priority": "P1",
+        "title": "expulse pushes eggs and answers ok when only eggs share the tile",
+        "tests": ["expulse_does_not_push_eggs"],
+        "why": "Eggs are Player objects that have not done the handshake. The loop only skips the "
+               "caller, so eggs are moved and the answer is `ok` even if no player was pushed.",
+        "scope": [
+            {"file": "srcs/Game/Handlers/Expulse.cpp", "anchors": ["if (player != p)"], "before": 2, "after": 2},
+        ],
+        "fix": "Skip players that have not completed the handshake.",
+        "patch": """-        if (player != p)
++        if (player != p && player->get_handshake())""",
+    },
+    {
+        "id": "gui-number-parsing",
+        "priority": "P2",
+        "title": "GUI commands accept numbers with trailing garbage",
+        "tests": ["graphic_ids_with_trailing_garbage"],
+        "why": "`std::stoi` stops at the first non-digit, so `bct 1x 2y` is read as `bct 1 2` "
+               "instead of answering `sbp`. Same pattern in the other GUI handlers that read numbers.",
+        "scope": [
+            {"file": "srcs/Game/GraphicHandlers/GrContent_tile.cpp",
+             "anchors": ["x = std::stoi(splitted_args[0]);", "y = std::stoi(splitted_args[1]);"]},
+        ],
+        "fix": "Parse strictly: the whole argument must be a number.",
+        "patch": """static bool parse_int(const std::string &s, int &out) {
+    size_t used = 0;
+    try { out = std::stoi(s, &used); } catch (...) { return false; }
+    return used == s.size();
+}
+if (!parse_int(splitted_args[0], x) || !parse_int(splitted_args[1], y))
+    return "sbp\\n";""",
     },
     {
         "id": "crlf-spaces",

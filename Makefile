@@ -63,24 +63,34 @@ $(TEST_BUILD_DIR)%.o: $(TEST_DIR)%.cpp
 	@mkdir -p $(dir $@)
 	@$(CXX) $(CPPFLAGS) -Wall -Wextra -std=c++17 $(DEBUG) -c $< -o $@ && printf "Compiling: $(notdir $<)\n"
 
+# T=<text>: only run the tests whose name contains <text>, e.g. `make test T=expulse`
+T ?=
+
 unit: $(TEST_NAME)
-	-@$(TEST_ENV) ./$(TEST_NAME)
+	-@$(TEST_ENV) ./$(TEST_NAME) $(T)
 
 integration: $(NAME)
-	-@python3 tests/integration/test_server.py
+	-@python3 tests/integration/test_server.py $(T)
+
+# List the test names of both suites (filtered by T)
+list: $(NAME) $(TEST_NAME)
+	@printf "unit tests (make unit T=<name>):\n"
+	@./$(TEST_NAME) --list $(T) | sed 's/^/  /'
+	@printf "\nintegration tests (make integration T=<name>):\n"
+	@python3 tests/integration/test_server.py --list $(T) | sed 's/^/  /'
 
 # Both suites, then an HTML report of the failures in test-results/report.html
 # (exits 0 even with failing tests; run tests/html_report.py with --strict to get exit 1)
 test: $(NAME) $(TEST_NAME)
 	@mkdir -p test-results
-	-@$(TEST_ENV) ./$(TEST_NAME) --json test-results/unit.json
-	-@python3 tests/integration/test_server.py --json test-results/integration.json
+	-@$(TEST_ENV) ./$(TEST_NAME) --json test-results/unit.json $(T)
+	-@python3 tests/integration/test_server.py --json test-results/integration.json $(T)
 	@python3 tests/html_report.py --unit test-results/unit.json --integration test-results/integration.json --out test-results/report.html
 
 tclean:
 	@$(RM) $(TEST_BUILD_DIR) $(TEST_NAME) test-results
 
-.PHONY: all clean fclean re unit integration test tclean
+.PHONY: all clean fclean re unit integration list test tclean
 
 -include $(DEPS)
 -include $(TEST_OBJS:.o=.d)
