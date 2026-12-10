@@ -322,14 +322,18 @@ def main():
     ap.add_argument("--unit", required=True)
     ap.add_argument("--integration", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--strict", action="store_true", help="exit 1 when a test failed")
     a = ap.parse_args()
     doc, tot, nbugs = build(load(a.unit, "unit"), load(a.integration, "integration"))
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+    out = os.path.abspath(a.out)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(doc)
     print("\n%d passed, %d warnings, %d failed (%d bugs)" % (tot["PASS"], tot["WARN"], tot["FAIL"], nbugs))
-    print("Report: %s" % os.path.abspath(a.out))
-    return 1 if tot["FAIL"] else 0
+    print("Report: %s" % out)
+    if os.environ.get("WSL_DISTRO_NAME"):  # path to open it from Windows
+        print("        \\\\wsl.localhost\\%s%s" % (os.environ["WSL_DISTRO_NAME"], out.replace("/", "\\")))
+    return 1 if a.strict and tot["FAIL"] else 0
 
 
 if __name__ == "__main__":

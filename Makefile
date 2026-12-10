@@ -70,6 +70,7 @@ integration: $(NAME)
 	-@python3 tests/integration/test_server.py
 
 # Both suites, then an HTML report of the failures in test-results/report.html
+# (exits 0 even with failing tests; run tests/html_report.py with --strict to get exit 1)
 test: $(NAME) $(TEST_NAME)
 	@mkdir -p test-results
 	-@$(TEST_ENV) ./$(TEST_NAME) --json test-results/unit.json
