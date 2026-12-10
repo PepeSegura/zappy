@@ -32,8 +32,9 @@
 
 #include "framework.hpp"
 
+// "Long ago" for the clock the server uses (any clock: timePoint::clock).
 inline timePoint epoch_tp() {
-	return std::chrono::system_clock::from_time_t(0);
+	return timePoint::clock::now() - std::chrono::hours(24 * 365);
 }
 
 // Builds a Game exactly like main() does, from a command line.
@@ -51,7 +52,7 @@ inline std::unique_ptr<Game> make_game(int width, int height, std::vector<std::s
 
 	Parser parser((int)args.size(), argv.data());
 	auto game = std::make_unique<Game>(&parser);
-	game->now = std::chrono::high_resolution_clock::now();
+	game->now = decltype(game->now)::clock::now();
 	game->last_tick = game->now;
 	return game;
 }

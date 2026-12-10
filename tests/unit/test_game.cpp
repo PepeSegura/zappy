@@ -230,7 +230,7 @@ TEST(fork_creates_egg_that_hatches_later) {
 	// make the egg old enough to hatch
 	Player *egg = g->teams["A"].get_team_players().back();
 	CHECK(!egg->get_handshake());
-	egg->egg_creation = std::chrono::high_resolution_clock::now() - std::chrono::hours(1);
+	egg->egg_creation = timePoint::clock::now() - std::chrono::hours(1);
 	CHECK_EQ(run_cmd(*g, p, &Game::_ConnectNbr, "connect_nbr"), std::string("1\n"));
 	CHECK(on_tile(*g, egg, p->get_x(), p->get_y()));
 	Player *child = connect_client(*g, "A", 301);
