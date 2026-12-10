@@ -317,6 +317,16 @@ def build(unit, integ):
     return "\n".join(h), tot, len(failing)
 
 
+def link(path):
+    """file:// URL of the report, clickable in the terminal (Ctrl+click in Windows Terminal / VS Code).
+    Under WSL the URL points to \\\\wsl.localhost\\<distro>\\... so a Windows browser can open it."""
+    distro = os.environ.get("WSL_DISTRO_NAME")
+    url = "file://wsl.localhost/%s%s" % (distro, path) if distro else "file://" + path
+    if sys.stdout.isatty():  # OSC 8 hyperlink; terminals without support just show the text
+        return "\033]8;;%s\033\\%s\033]8;;\033\\" % (url, url)
+    return url
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--unit", required=True)
@@ -330,9 +340,7 @@ def main():
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write(doc)
     print("\n%d passed, %d warnings, %d failed (%d bugs)" % (tot["PASS"], tot["WARN"], tot["FAIL"], nbugs))
-    print("Report: %s" % out)
-    if os.environ.get("WSL_DISTRO_NAME"):  # path to open it from Windows
-        print("        \\\\wsl.localhost\\%s%s" % (os.environ["WSL_DISTRO_NAME"], out.replace("/", "\\")))
+    print("Report: %s" % link(out))
     return 1 if a.strict and tot["FAIL"] else 0
 
 
