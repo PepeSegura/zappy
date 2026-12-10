@@ -12,8 +12,9 @@ TCPServer::TCPServer(int port, Game &game): game(game), players(game.get_players
 
 TCPServer::~TCPServer() {
 	for (size_t i = 0; i < pollFds.size(); i++) {
-		if (socketFd != pollFds[i].fd)
+		if (socketFd != pollFds[i].fd) {
 			close(pollFds[i].fd);
+		}
 	}
 	if (socketFd != -1) {
 		close(socketFd);
@@ -100,8 +101,9 @@ void	TCPServer::sendClientData(size_t *idx) {
 		size_t chunk = std::min(out.size(), (size_t)SEND_CHUNK);
 		ssize_t sent = send(pollFds[*idx].fd, out.data(), chunk, MSG_NOSIGNAL);
 		if (sent < 0) {
-			if (errno != EINTR)
+			if (errno != EINTR) {
 				disconnectClient(idx);	// peer gone (EPIPE, ECONNRESET...)
+			}
 			return ;
 		}
 		player->consume_send_buffer(sent);
@@ -128,8 +130,9 @@ void	TCPServer::readClientData(size_t *idx) {
 		// Only a client already waiting for a free slot of a full team (design choice: the AI
 		// waits for an egg to hatch) has its queue replaced: the new data is a new team name.
 		// A team name that was not tried yet must stay, even if more data arrives before the tick.
-		if (pl->get_state() == Player_States::Handshake && pl->handshakeNotified)
+		if (pl->get_state() == Player_States::Handshake && pl->handshakeNotified) {
 			pl->pop_all_commands();
+		}
 		pl->add_buffer_or_parse_msg(std::string(buffer, readBytes));
 	}
 }
