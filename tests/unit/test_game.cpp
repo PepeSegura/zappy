@@ -289,8 +289,9 @@ TEST(handshake_invalid_team_is_rejected) {
 }
 
 TEST(handshake_full_team_gets_an_answer) {
-	// With no free slot the server sends nothing at all: the client blocks forever
-	// waiting for <nb-client>. (The answer code is commented out in try2handshake.)
+	// The subject does not say what happens when the team has no free slot. Valid choices:
+	// answer at once (e.g. "0" or "ko"), or keep the client waiting until an egg hatches
+	// (design of this project): then the team name must stay queued so it is tried again.
 	auto g = make_game(5, 5, {"A"}, 1);
 	for (int fd : {90, 91}) {
 		Player *tmp = new Player(g.get());
@@ -300,7 +301,11 @@ TEST(handshake_full_team_gets_an_answer) {
 		g->try2handshake(tmp);
 	}
 	Player *second = g->playersfd_map[91];
-	CHECK_MSG(!second->get_send_buffer().empty(), "client rejected for a full team receives no answer");
+	bool answered = !second->get_send_buffer().empty();
+	bool waiting = !answered && !second->get_dead() && second->has_queued_actions()
+		&& second->get_current_command().cmd_name == "A";
+	CHECK_MSG(answered || waiting,
+		"client of a full team gets no answer and is not waiting for a slot either (team name dropped)");
 	if (second && !second->get_handshake()) {
 		second->set_dead(true);
 		g->remove_player(second);
