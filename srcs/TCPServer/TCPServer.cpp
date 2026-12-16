@@ -12,7 +12,7 @@ TCPServer::TCPServer(int port, Game &game): game(game), players(game.get_players
 
 TCPServer::~TCPServer() {
 	for (size_t i = 0; i < pollFds.size(); i++) {
-		if (socketFd != pollFds[i].fd) {
+		if (socketFd != pollFds[i].fd && pollFds[i].fd != STDIN_FILENO) {
 			close(pollFds[i].fd);
 		}
 	}
@@ -51,17 +51,31 @@ void	TCPServer::inputOutputComms() { //manages network comms with clients throug
 		//std::cout << "Poll timeout. No events\n";
 	} else {
 		players = game.get_players_map();
-		for (size_t i = 0; i < pollFds.size(); i++) {
-			if (pollFds[i].revents & (POLLIN | POLLHUP | POLLERR)) { //read event or peer closed
-				if (pollFds[i].fd == socketFd) { //new connection
+		size_t count = pollFds.size();
+		for (size_t i = 0; i < count && i < pollFds.size(); i++) {
+			short revents = pollFds[i].revents;
+			if (revents & (POLLIN | POLLHUP | POLLERR)) {
+				if (pollFds[i].fd == socketFd) {
 					acceptClient();
-				} else if (pollFds[i].fd == STDIN_FILENO) { //admin input from stdin
+					continue ;
+				} else if (pollFds[i].fd == STDIN_FILENO) {
 					if (!readAdminData(&i)) return ;
-				} else { //received client message
+					continue ;
+				} else {
+					size_t before = pollFds.size();
 					readClientData(&i);
+					if (pollFds.size() < before) {
+						count = pollFds.size();
+						continue ;
+					}
 				}
-			} else if (pollFds[i].revents & POLLOUT){ //write event
+			}
+			if (revents & POLLOUT) {
+				size_t before = pollFds.size();
 				sendClientData(&i);
+				if (pollFds.size() < before) {
+					count = pollFds.size();
+				}
 			}
 		}
 	}
@@ -124,12 +138,12 @@ void	TCPServer::readClientData(size_t *idx) {
 		disconnectClient(idx);
 	} else if (readBytes == 0) { //disconnected
 		disconnectClient(idx);
-	} else { //data received
-		// std::cout << "Received from clientFd " << pollFds[*idx].fd << ": [[" << buffer << "]]\n";
-		Player *pl = players[pollFds[*idx].fd];
-		// Only a client already waiting for a free slot of a full team (design choice: the AI
-		// waits for an egg to hatch) has its queue replaced: the new data is a new team name.
-		// A team name that was not tried yet must stay, even if more data arrives before the tick.
+	} else {
+		auto it = players.find(pollFds[*idx].fd);
+		if (it == players.end() || !it->second) {
+			return ;
+		}
+		Player *pl = it->second;
 		if (pl->get_state() == Player_States::Handshake && pl->handshakeNotified) {
 			pl->pop_all_commands();
 		}
@@ -139,7 +153,9 @@ void	TCPServer::readClientData(size_t *idx) {
 
 void	TCPServer::disconnectClient(size_t *idx) {
 	std::cout << "Client " << pollFds[*idx].fd << " disconnected.\n";
-	game.remove_player(game.get_players_map()[pollFds[*idx].fd]);
+	auto it = game.get_players_map().find(pollFds[*idx].fd);
+	if (it != game.get_players_map().end() && it->second)
+		game.remove_player(it->second);
 	close(pollFds[*idx].fd);
 	poll_iterator it_poll = pollFds.begin();
 	pollFds.erase(it_poll + *idx);
@@ -186,6 +202,7 @@ void	TCPServer::addToPoll(int fd, int flags) {
 
 	tmp.fd = fd;
 	tmp.events = flags;
+	tmp.revents = 0;
 
 	pollFds.push_back(tmp);
 }

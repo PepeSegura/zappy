@@ -53,6 +53,8 @@ void TCPServer::processAdminCommand(const std::string& command) {
 
 		std::cerr << "Active connections (" << players.size() << "):" << std::endl;
 		for (const auto& pair : players) {
+			if (!pair.second)
+				continue ;
 			int fd = pair.first;
 			int state = pair.second->get_state();
 			bool gr_client = pair.second->is_graphic_client();
