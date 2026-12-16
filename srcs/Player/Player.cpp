@@ -362,6 +362,10 @@ void	Player::set_encantation_precheck(bool encantation_prechecked) {
 	this->encantation_prechecked = encantation_prechecked;
 }
 
+void	Player::set_is_encantating(bool flag) {
+	this->is_encantating = flag;
+}
+
 void	Player::set_dead(bool dead) {
 	this->dead = dead;
 }

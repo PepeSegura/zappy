@@ -7,6 +7,10 @@ void Game::_IncantationBgn(Player *p)
 		this->_Unknown(p);
 		return ;
 	}
+	if (p->get_level() >= 8 || incantation_lvl_reqs.find(p->get_level()) == incantation_lvl_reqs.end()) {
+		p->set_send_buffer("ko\n");
+		return ;
+	}
 	std::cout << "EXECUTING INCANTATION\n";
 
 	//join or create incantation
@@ -62,12 +66,18 @@ void Game::_IncantationStart(Player *p)
 		std::cout << "incantation checked by other player; failed...\n";
 		p->set_send_buffer("ko\n");
 		p->incantationFailed = false;
+		p->set_is_encantating(false);
 		return ;
 	}
 	if (p->firstPrecheck) {
 		std::cout << "incantation checked by other player\n";
 		p->firstPrecheck = false;
 		p->IncantationStart();
+		return ;
+	}
+	if (!p->incantation) {
+		p->set_send_buffer("ko\n");
+		p->set_is_encantating(false);
 		return ;
 	}
 	std::cout << "Checking that all players have joined...\n";
@@ -81,6 +91,7 @@ void Game::_IncantationStart(Player *p)
 				manage_incantation_inventory(tile_inv, p->incantation->requirements, 1);
 				mark_players_incantationfailed(p);
 				p->set_send_buffer("ko\n");
+				p->set_is_encantating(false);
 				auto it = incantations.begin();
 				std::advance(it, pos);
 				incantations.erase(it);
@@ -106,6 +117,11 @@ void Game::_IncantationEnd(Player *p)
 	bool success = true;
 
 	if (!p->get_encantation_precheck() && !p->incantationFailed) {
+		if (!p->incantation) {
+			p->set_send_buffer("ko\n");
+			p->set_is_encantating(false);
+			return ;
+		}
 		std::cout << "Materials are inside incantation inventory; skipping\n";
 	
 		std::cout << "Checking players...\n";
@@ -134,6 +150,7 @@ void Game::_IncantationEnd(Player *p)
 					}
 					send2grclients(gr_content_tile(p->incantation->y, p->incantation->x));
 					mark_players_incantationfailed(p);
+					p->set_is_encantating(false);
 					auto it = incantations.begin();
 					std::advance(it, pos);
 					incantations.erase(it);
@@ -146,6 +163,7 @@ void Game::_IncantationEnd(Player *p)
 					send2grclients(gr_player_lvl(player->get_id(), true));
 				}
 				send2grclients(gr_content_tile(p->incantation->y, p->incantation->x));
+				mark_all_enchanting_players(p);
 				auto it = incantations.begin();
 				std::advance(it, pos);
  				incantations.erase(it);
@@ -153,7 +171,6 @@ void Game::_IncantationEnd(Player *p)
 			}
 			++pos;
 		}
-		mark_all_enchanting_players(p);
 	} else if (p->get_encantation_precheck()) {
 		std::cout << "Checks already done by another player\n";
 		p->set_encantation_precheck(false);
@@ -161,6 +178,7 @@ void Game::_IncantationEnd(Player *p)
 		std::cout << "Checks already done by another player and failed\n";
 		p->set_send_buffer("ko\n");
 		p->incantationFailed = false;
+		p->set_is_encantating(false);
 		return ;
 	}
 
@@ -210,10 +228,12 @@ bool Game::check_incantation_players_end(Player *p) {
 }
 
 void Game::mark_all_enchanting_players(Player *p) {
-	std::vector<Player *> players = map[p->get_y()][p->get_x()].get_players_list();
+	if (!p->incantation)
+		return ;
+	std::vector<Player *> players = p->incantation->players;
 
 	for (auto other_p : players) {
-		if (p != other_p &&  p->incantation == other_p->incantation) {
+		if (p != other_p && other_p->incantation == p->incantation) {
 			other_p->set_encantation_precheck(true);
 			other_p->incantation = nullptr;
 		}
@@ -222,11 +242,14 @@ void Game::mark_all_enchanting_players(Player *p) {
 }
 
 void Game::mark_players_incantationfailed(Player *p) {
-	std::vector<Player *> players = map[p->get_y()][p->get_x()].get_players_list();
+	if (!p->incantation)
+		return ;
+	std::vector<Player *> players = p->incantation->players;
 
 	for (auto other_p : players) {
-		if (p != other_p &&  p->incantation == other_p->incantation) {
+		if (p != other_p && other_p->incantation == p->incantation) {
 			other_p->incantationFailed = true;
+			other_p->set_is_encantating(false);
 			other_p->incantation = nullptr;
 		}
 	}
@@ -234,10 +257,12 @@ void Game::mark_players_incantationfailed(Player *p) {
 }
 
 void Game::mark_first_precheck(Player *p) {
-	std::vector<Player *> players = map[p->get_y()][p->get_x()].get_players_list();
+	if (!p->incantation)
+		return ;
+	std::vector<Player *> players = p->incantation->players;
 
 	for (auto other_p : players) {
-		if (p != other_p &&  p->incantation == other_p->incantation)
+		if (p != other_p && other_p->incantation == p->incantation)
 			other_p->firstPrecheck = true;
 	}
 	p->incantation->in_course = true;
