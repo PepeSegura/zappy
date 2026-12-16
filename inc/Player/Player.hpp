@@ -116,6 +116,7 @@ class Player
 		void		setIncantationStartTime(timePoint start) { this->incantationStartTime = start; }
 		void		set_disconnect(bool);
 		void		set_encantation_precheck(bool);
+		void		set_is_encantating(bool);
 		void		set_dead(bool);
 		void		set_already_hatched(bool);
 		void		set_was_forked(bool);
