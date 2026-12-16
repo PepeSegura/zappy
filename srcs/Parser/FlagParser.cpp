@@ -292,7 +292,7 @@ int	check_long_flag(t_flag_parser *parser, const char *long_flag)
 {
 	for (size_t i = 0; i < parser->count; i++)
 	{
-		if (strcmp(parser->flags[i].long_name, long_flag) == 0 && parser->flags[i].present)
+		if (parser->flags[i].long_name && strcmp(parser->flags[i].long_name, long_flag) == 0 && parser->flags[i].present)
 			return (i);
 	}
 	return (-1);
