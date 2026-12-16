@@ -72,7 +72,7 @@ class Player
 
 		Player&  operator=(const Player &other);
 
-		void		add_buffer_or_parse_msg(std::string);
+		void		add_buffer_or_parse_msg(const std::string &);
 		void		parse_msg(void);
 
 		bool		is_graphic_client() const;

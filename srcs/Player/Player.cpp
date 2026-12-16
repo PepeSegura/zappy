@@ -31,7 +31,8 @@ Player::Player(Game *game)
 	this->inv.add_nourriture(10);
 	this->ticks_until_eat = 0;
 	this->egg_creation = std::chrono::system_clock::from_time_t(0);
-	id = -1;
+	this->sock_fd = -1;
+	this->id = -1;
 	this->incantationFailed = false;
 	this->firstPrecheck = false;
 	this->handshakeNotified = false;
@@ -64,6 +65,7 @@ Player::Player(std::string team, timePoint egg_creation, Game *game, int id)
 	this->inv.add_nourriture(10);
 	this->ticks_until_eat = 0;
 	this->egg_creation = egg_creation;
+	this->sock_fd = -1;
 	this->id = id;
 	this->incantationFailed = false;
 	this->firstPrecheck = false;
@@ -103,25 +105,32 @@ void Player::parse_msg()
 {
 	if (!this->msg_to_parse.empty() && this->msg_to_parse.back() == '\n')
 		this->msg_to_parse.pop_back();
+	if (!this->msg_to_parse.empty() && this->msg_to_parse.back() == '\r')
+		this->msg_to_parse.pop_back();
 
 	this->add_command(this->msg_to_parse);
 	this->msg_to_parse.clear();
 }
 
-void	Player::add_buffer_or_parse_msg(std::string buffer)
+void	Player::add_buffer_or_parse_msg(const std::string &buffer)
 {
-	size_t nl_pos = buffer.find("\n");
-	if (nl_pos == std::string::npos) // newline not found == ADD_BUFFER
+	size_t start = 0;
+
+	while (start < buffer.size())
 	{
-		this->recv_buffer += buffer;
-		return ;
+		size_t nl_pos = buffer.find('\n', start);
+		if (nl_pos == std::string::npos)
+		{
+			if (this->recv_buffer.size() + (buffer.size() - start) <= 65536)
+				this->recv_buffer.append(buffer, start, buffer.size() - start);
+			return ;
+		}
+		this->recv_buffer.append(buffer, start, nl_pos - start + 1);
+		this->msg_to_parse.swap(this->recv_buffer);
+		this->recv_buffer.clear();
+		this->parse_msg();
+		start = nl_pos + 1;
 	}
-	this->recv_buffer += buffer.substr(0, nl_pos + 1); // append to buffer until nl
-	this->msg_to_parse = this->recv_buffer; // copy msg to msg_to_parse
-	this->recv_buffer.clear();
-	this->parse_msg();
-	buffer = buffer.substr(nl_pos + 1);
-	this->add_buffer_or_parse_msg(buffer);
 }
 
 void	Player::pop_command() {
@@ -337,7 +346,9 @@ void	Player::add_command(std::string trimmed_cmd) {
 		size_t pos = trimmed_cmd.find(" ");
 		Command_Data tmp;
 		if (pos < trimmed_cmd.length()){
-			tmp.args = trimmed_cmd.substr(pos + 1);
+			size_t arg_start = trimmed_cmd.find_first_not_of(' ', pos);
+			if (arg_start != std::string::npos)
+				tmp.args = trimmed_cmd.substr(arg_start);
 			trimmed_cmd = trimmed_cmd.substr(0, pos);
 		}
 		tmp.cmd_name = trimmed_cmd;
