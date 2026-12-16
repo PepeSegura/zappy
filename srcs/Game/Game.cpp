@@ -282,7 +282,7 @@ int64_t	Game::get_tick_millis() {
 }
 
 void	Game::try2handshake(Player *p) {
-	if (!p->has_queued_actions())
+	if (!p->has_queued_actions() || p->get_dead())
 		return ;
 	if (p->get_current_command().cmd_name == GRAPHIC_NAME) {
 		p->set_graphic_client(true);
