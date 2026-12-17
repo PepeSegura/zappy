@@ -63,7 +63,6 @@ void Game::_Expulse(Player *p)
 		return ;
 	}
 
-	send2grclients(gr_player_expelled(p->get_id()));
 	int from_ccw = dir_to_ccw(coming_from);
 	for (Player* player : targets)
 	{
@@ -76,6 +75,7 @@ void Game::_Expulse(Player *p)
 		int rel = (from_ccw - dir_to_ccw(player->get_dir()) + 4) % 4;
 		int k = 1 + 2 * rel;
 		player->set_send_buffer("deplacement " + std::to_string(k) + "\n");
+		send2grclients(gr_player_expelled(player->get_id()));
 		send2grclients(gr_player_pos(player->get_id()));
 	}
 	p->set_send_buffer("ok\n");
