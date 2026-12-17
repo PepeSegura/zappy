@@ -15,7 +15,7 @@ struct Incantation_Reqs {
 			mendiane_req, phiras_req,
 			thystame_req;
 
-	Incantation_Reqs() {};
+	Incantation_Reqs() : nbr_of_players(0), linemate_req(0), deraumere_req(0), sibur_req(0), mendiane_req(0), phiras_req(0), thystame_req(0) {};
 	Incantation_Reqs(int players, int linemate, int deraumere, int sibur, int mendiane, int phiras, int thystame) {
 		this->nbr_of_players = players;
 		this->linemate_req = linemate;
@@ -33,7 +33,7 @@ class Incantation {
 		int						level, x, y;
 		std::vector<Player *>	players;
 		timePoint				start;
-		Incantation_Reqs		&requirements;
+		Incantation_Reqs		requirements;
 		bool					in_course;
 
 		Incantation(Player *p, Incantation_Reqs &requirements, timePoint start);

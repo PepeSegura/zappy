@@ -53,6 +53,8 @@ void TCPServer::processAdminCommand(const std::string& command) {
 
 		std::cerr << "Active connections (" << players.size() << "):" << std::endl;
 		for (const auto& pair : players) {
+			if (!pair.second)
+				continue ;
 			int fd = pair.first;
 			int state = pair.second->get_state();
 			bool gr_client = pair.second->is_graphic_client();
@@ -80,9 +82,9 @@ void TCPServer::processAdminCommand(const std::string& command) {
 
 		}
 	} else if (cmd == "time") {
-		uint64_t time_mod;
-		if (iss >> time_mod) {
-			uint64_t old_time = this->game.get_tick_millis();
+		int64_t time_mod;
+		if (iss >> time_mod && time_mod >= 1 && time_mod <= 1000) {
+			int64_t old_time = this->game.get_tick_millis();
 			if (time_mod != old_time) {
 				this->game.set_tick_millis(time_mod);
 				this->game.send2grclients(this->game.gr_time_unit());

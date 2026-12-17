@@ -4,13 +4,16 @@
 
 Team::Team()
 {
-	game = nullptr;
+	this->max_conns = 0;
+	this->conns_nbr = 0;
+	this->game = nullptr;
 }
 
 Team::Team(std::string _name, int _max_conns, Game *game)
 {
 	this->name = _name;
 	this->max_conns = _max_conns;
+	this->conns_nbr = 0;
 	this->game = game;
 }
 
@@ -43,7 +46,7 @@ void	Team::remove_player(Player* player)
 		return ;
 	this->players.erase(it);
 	if (max_conns) --max_conns;
-	if (conns_nbr) --conns_nbr;
+	if (player->get_handshake() && !player->get_disconnected() && conns_nbr) --conns_nbr;
 	// std::cout << "Team[\"" << this->name << "\"] -> size: " << this->players.size() << std::endl;
 }
 
@@ -61,8 +64,8 @@ uint32_t	Team::get_max_conns() const {
 }
 
 uint32_t	Team::get_avail_conns() const {
-	int cnt = 0;
-	for (uint32_t i = 0; i < max_conns; ++i) {
+	uint32_t cnt = 0;
+	for (size_t i = 0; i < players.size(); ++i) {
 		Player *p = players[i];
 		if (!p->get_handshake() && (p->is_hatched() || p->get_already_hatched()))
 			++cnt;
@@ -98,18 +101,22 @@ void	Team::inc_max_conns() {
 }
 
 void	Team::dec_max_conns() {
-	--max_conns;
+	if (max_conns) --max_conns;
 }
 
 Player	*Team::player2egg(Player *p) {
-	Player *egg;
+	Player *egg = nullptr;
 	if (get_avail_conns() <= 0)
 		return nullptr;
-	for (uint32_t i = 0; i < max_conns; ++i) {
-		egg = players[i];
-		if (!egg->get_handshake() && egg->is_hatched())
+	for (size_t i = 0; i < players.size(); ++i) {
+		Player *candidate = players[i];
+		if (!candidate->get_handshake() && (candidate->is_hatched() || candidate->get_already_hatched())) {
+			egg = candidate;
 			break ;
+		}
 	}
+	if (!egg)
+		return nullptr;
 	egg->handshake(p);
 	++conns_nbr;
 	std::cout << "Player with fd " << std::to_string(egg->get_sock_fd()) << " assigned to id " << std::to_string(egg->get_id()) << std::endl;

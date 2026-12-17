@@ -76,6 +76,8 @@ void Game::init_teams(Parser *parser)
 	t_teams_names teamNames = parser->getTeamsNames();
 
 	for (const auto& name : teamNames) {
+		if (this->teams.find(name) != this->teams.end())
+			continue ;
 		this->teams[name] = Team(name, parser->getTeamsMembersLimit(), this);
 		this->teams[name].init_eggs(parser->getWidth(), parser->getHeight());
 	}
@@ -282,7 +284,7 @@ int64_t	Game::get_tick_millis() {
 }
 
 void	Game::try2handshake(Player *p) {
-	if (!p->has_queued_actions())
+	if (!p->has_queued_actions() || p->get_dead())
 		return ;
 	if (p->get_current_command().cmd_name == GRAPHIC_NAME) {
 		p->set_graphic_client(true);
@@ -399,7 +401,7 @@ std::string	Game::welcome_graphic() {
 	
 	for (auto &[teamname, team]: teams) {
 		for (auto player : team.get_team_players()) {
-			if (!player->get_disconnected()) {
+			if (player->get_handshake() && !player->get_disconnected()) {
 				welcome += gr_player_new_conn(player);
 			}
 		}
@@ -409,8 +411,9 @@ std::string	Game::welcome_graphic() {
 	
 	for (auto &[teamname, team]: teams) {
 		for (auto player : team.get_team_players()) {
-			if (player->get_disconnected() && player->is_hatched()) {
-				welcome += gr_egg_laid_by_player(player->get_id(), player->get_id(), player->get_y(), player->get_x());
+			if (!player->get_handshake()) {
+				int parent = player->get_parent_id() >= 0 ? player->get_parent_id() : player->get_id();
+				welcome += gr_egg_laid_by_player(player->get_id(), parent, player->get_y(), player->get_x());
 			}
 		}
 	}

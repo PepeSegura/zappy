@@ -27,11 +27,14 @@ Player::Player(Game *game)
 	this->is_encantating = false;
 	this->encantation_prechecked = false;
 	this->already_hatched = false;
+	this->death_notified = false;
 	this->was_forked = false;
 	this->inv.add_nourriture(10);
 	this->ticks_until_eat = 0;
 	this->egg_creation = std::chrono::system_clock::from_time_t(0);
-	id = -1;
+	this->sock_fd = -1;
+	this->id = -1;
+	this->parent_id = -1;
 	this->incantationFailed = false;
 	this->firstPrecheck = false;
 	this->handshakeNotified = false;
@@ -60,11 +63,14 @@ Player::Player(std::string team, timePoint egg_creation, Game *game, int id)
 	this->is_encantating = false;
 	this->encantation_prechecked = false;
 	this->already_hatched = false;
+	this->death_notified = false;
 	this->was_forked = false;
 	this->inv.add_nourriture(10);
 	this->ticks_until_eat = 0;
 	this->egg_creation = egg_creation;
+	this->sock_fd = -1;
 	this->id = id;
+	this->parent_id = -1;
 	this->incantationFailed = false;
 	this->firstPrecheck = false;
 	this->handshakeNotified = false;
@@ -103,25 +109,32 @@ void Player::parse_msg()
 {
 	if (!this->msg_to_parse.empty() && this->msg_to_parse.back() == '\n')
 		this->msg_to_parse.pop_back();
+	if (!this->msg_to_parse.empty() && this->msg_to_parse.back() == '\r')
+		this->msg_to_parse.pop_back();
 
 	this->add_command(this->msg_to_parse);
 	this->msg_to_parse.clear();
 }
 
-void	Player::add_buffer_or_parse_msg(std::string buffer)
+void	Player::add_buffer_or_parse_msg(const std::string &buffer)
 {
-	size_t nl_pos = buffer.find("\n");
-	if (nl_pos == std::string::npos) // newline not found == ADD_BUFFER
+	size_t start = 0;
+
+	while (start < buffer.size())
 	{
-		this->recv_buffer += buffer;
-		return ;
+		size_t nl_pos = buffer.find('\n', start);
+		if (nl_pos == std::string::npos)
+		{
+			if (this->recv_buffer.size() + (buffer.size() - start) <= 65536)
+				this->recv_buffer.append(buffer, start, buffer.size() - start);
+			return ;
+		}
+		this->recv_buffer.append(buffer, start, nl_pos - start + 1);
+		this->msg_to_parse.swap(this->recv_buffer);
+		this->recv_buffer.clear();
+		this->parse_msg();
+		start = nl_pos + 1;
 	}
-	this->recv_buffer += buffer.substr(0, nl_pos + 1); // append to buffer until nl
-	this->msg_to_parse = this->recv_buffer; // copy msg to msg_to_parse
-	this->recv_buffer.clear();
-	this->parse_msg();
-	buffer = buffer.substr(nl_pos + 1);
-	this->add_buffer_or_parse_msg(buffer);
 }
 
 void	Player::pop_command() {
@@ -237,6 +250,14 @@ int Player::get_id() const {
 	return this->id;
 }
 
+int Player::get_parent_id() const {
+	return this->parent_id;
+}
+
+bool Player::get_death_notified() const {
+	return this->death_notified;
+}
+
 bool Player::is_hatched() const {
 	auto now = std::chrono::high_resolution_clock::now();
 	return (now - egg_creation >= EGG_HATCH_TICKS * game_ptr->get_tick_interval());
@@ -329,6 +350,16 @@ void	Player::set_was_forked(bool flag)
 	this->was_forked = flag;
 }
 
+void	Player::set_death_notified(bool flag)
+{
+	this->death_notified = flag;
+}
+
+void	Player::set_parent_id(int pid)
+{
+	this->parent_id = pid;
+}
+
 void	Player::add_command(std::string trimmed_cmd) {
 	size_t size_queue;
 	(this->game_ptr->get_debug()) ? size_queue = QUEUE_SIZE_DBG : size_queue = QUEUE_SIZE;
@@ -337,7 +368,9 @@ void	Player::add_command(std::string trimmed_cmd) {
 		size_t pos = trimmed_cmd.find(" ");
 		Command_Data tmp;
 		if (pos < trimmed_cmd.length()){
-			tmp.args = trimmed_cmd.substr(pos + 1);
+			size_t arg_start = trimmed_cmd.find_first_not_of(' ', pos);
+			if (arg_start != std::string::npos)
+				tmp.args = trimmed_cmd.substr(arg_start);
 			trimmed_cmd = trimmed_cmd.substr(0, pos);
 		}
 		tmp.cmd_name = trimmed_cmd;
@@ -362,6 +395,10 @@ void	Player::set_encantation_precheck(bool encantation_prechecked) {
 	this->encantation_prechecked = encantation_prechecked;
 }
 
+void	Player::set_is_encantating(bool flag) {
+	this->is_encantating = flag;
+}
+
 void	Player::set_dead(bool dead) {
 	this->dead = dead;
 }
@@ -380,7 +417,9 @@ void	Player::handshake(Player *connected_player) {
 	this->handshake_finished = true;
 	this->game_ptr = connected_player->game_ptr;
 	this->is_disconnected = false;
-	this->was_forked = true;
+	this->already_hatched = true;
+	this->clear_send_buffer();
+	this->recv_buffer = connected_player->recv_buffer;
 	this->command_queue = connected_player->command_queue;
 	this->command_queue.pop_front();
 	this->incantation = connected_player->incantation;
