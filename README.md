@@ -26,14 +26,9 @@ This is an implementation of the classic École 42 "Zappy" project - a complex m
 
 ## Watching a game
 
-Two ways to see every team, its players, their level and inventory:
-
-- **From any terminal**: `make monitor` (or `tools/zappy_monitor.py -h HOST -p PORT`). It connects
-  as a graphic client (`GRAPHIC`), so it works with any server that speaks the graphic protocol,
-  from any machine, while the game runs. It refreshes the screen with each team (alive/seen
-  players, level counts, eggs) and each player (level, inventory, position, orientation and
-  current action), plus the last broadcasts. `--dead` also lists dead players, `--once` prints
-  one snapshot. Python 3 standard library only (Linux, macOS).
-- **From the server's own terminal**: type `status` in the admin console (stdin of `./server`,
-  `help` lists the commands). It prints the same table once, straight from the server state,
-  including the free slots of each team and the command each player is running.
+`make monitor` (or `tools/zappy_monitor.py -h HOST -p PORT`) shows every team, its players,
+their level and inventory. It connects as a graphic client (`GRAPHIC`), so it works with any
+server that speaks the graphic protocol, from any machine, while the game runs. It refreshes the
+screen with each team (alive/seen players, level counts, eggs) and each player (level, inventory,
+position, orientation and current action), plus the last broadcasts. `--dead` also lists dead
+players, `--once` prints one snapshot. Python 3 standard library only (Linux, macOS).

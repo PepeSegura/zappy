@@ -1,6 +1,4 @@
 #include "TCPServer.hpp"
-#include <algorithm>
-#include <iomanip>
 
 void	TCPServer::addAdminToPoll() {
 	if (isatty(STDIN_FILENO) == false) {
@@ -22,7 +20,6 @@ void TCPServer::processAdminCommand(const std::string& command) {
 		std::cerr << "Available admin commands:" << std::endl;
 		std::cerr << "  help  - Show this help" << std::endl;
 		std::cerr << "  info  - List connected players info" << std::endl;
-		std::cerr << "  status - Teams, players, levels, inventories (one table)" << std::endl;
 		std::cerr << "  debug - Show/Hide stdout - on/off" << std::endl;
 		std::cerr << "  time  - Modify time unit 1-1000" << std::endl;
 	} else if (cmd == "debug") {
@@ -82,8 +79,6 @@ void TCPServer::processAdminCommand(const std::string& command) {
 			std::cerr << "\n--------------------------------" << std::endl;
 
 		}
-	} else if (cmd == "status") {
-		printStatus();
 	} else if (cmd == "time") {
 		uint64_t time_mod;
 		if (iss >> time_mod) {
@@ -101,61 +96,6 @@ void TCPServer::processAdminCommand(const std::string& command) {
 	} else {
 		std::cerr << "Unknown command: " << cmd << ". Type 'help' for available commands." << std::endl;
 	}
-}
-
-// One table with every team: alive players, free slots, levels, and for each
-// player its level, inventory, position, orientation and current action.
-void	TCPServer::printStatus() {
-	std::ostringstream	out;
-
-	out << "Map " << game.get_map_width() << "x" << game.get_map_height()
-		<< "  time unit " << game.get_tick_millis() << std::endl;
-	for (auto &[name, team] : game.get_teams()) {
-		std::vector<Player *>	alive;
-		int						levels[9] = {0};
-
-		for (Player *p : team.get_team_players()) {
-			if (p->get_handshake() && !p->get_dead()) {
-				alive.push_back(p);
-				if (p->get_level() >= 1 && p->get_level() <= 8)
-					++levels[p->get_level()];
-			}
-		}
-		std::sort(alive.begin(), alive.end(), [](Player *a, Player *b) {
-			return a->get_level() != b->get_level() ? a->get_level() > b->get_level() : a->get_id() < b->get_id();
-		});
-		out << std::endl << "TEAM " << name << "  " << alive.size() << " alive, "
-			<< team.get_avail_conns() << " free slot(s)  levels:";
-		for (int l = 8; l >= 1; --l)
-			if (levels[l])
-				out << " L" << l << "x" << levels[l];
-		out << "  level-8: " << levels[8] << "/6" << std::endl;
-		if (alive.empty())
-			continue ;
-		out << "  " << std::setw(5) << "id" << std::setw(4) << "lvl"
-			<< std::setw(6) << "food" << std::setw(5) << "lin" << std::setw(5) << "der" << std::setw(5) << "sib"
-			<< std::setw(5) << "men" << std::setw(5) << "phi" << std::setw(5) << "thy"
-			<< std::setw(10) << "pos" << "  dir  action" << std::endl;
-		for (Player *p : alive) {
-			Inventory	&inv = p->get_inv();
-			std::string	pos = "(" + std::to_string(p->get_x()) + "," + std::to_string(p->get_y()) + ")";
-			std::string	action = "idle";
-
-			if (p->get_disconnected())
-				action = "disconnected";
-			else if (p->get_is_encantating())
-				action = "incantating";
-			else if (p->has_queued_actions())
-				action = p->get_current_command().cmd_name;
-			out << "  " << std::setw(5) << ("#" + std::to_string(p->get_id())) << std::setw(4) << p->get_level()
-				<< std::setw(6) << inv.get_nourriture() << std::setw(5) << inv.get_linemate()
-				<< std::setw(5) << inv.get_deraumere() << std::setw(5) << inv.get_sibur()
-				<< std::setw(5) << inv.get_mendiane() << std::setw(5) << inv.get_phiras()
-				<< std::setw(5) << inv.get_thystame() << std::setw(10) << pos
-				<< "   " << (char)p->get_dir() << "   " << action << std::endl;
-		}
-	}
-	std::cerr << out.str();
 }
 
 bool	TCPServer::readAdminData(size_t *idx) {

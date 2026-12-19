@@ -42,7 +42,6 @@ class TCPServer {
 		void	acceptClient();
 		bool	readAdminData(size_t *idx);
 		void	processAdminCommand(const std::string& command);
-		void	printStatus();
 		void	readClientData(size_t *idx);
 		void	disconnectClient(size_t *idx);
 		void	createBindSocket(int port);

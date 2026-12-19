@@ -67,7 +67,6 @@ class Game
 		~Game();
 
 		std::map<int, Player *>	&get_players_map();
-		std::map<std::string, Team>	&get_teams() { return (this->teams); };
 
 		void					add_player_to_fdmap(int, Player *);
 		void					add_player_to_team(std::string, Player *);
