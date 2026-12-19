@@ -5,7 +5,7 @@
 # include "Player.hpp"
 # include "Inventory.hpp"
 
-typedef std::chrono::high_resolution_clock::time_point timePoint;
+typedef std::chrono::system_clock::time_point timePoint;
 
 class Player;
 

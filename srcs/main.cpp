@@ -26,6 +26,7 @@ static void	install_stop_handlers() {
 	sigaction(SIGINT, &sa, NULL);  // Ctrl+C
 	sigaction(SIGTERM, &sa, NULL); // kill
 	sigaction(SIGQUIT, &sa, NULL); // Ctrl+'\'
+	signal(SIGPIPE, SIG_IGN);      // writing to a closed peer must not kill the server (macOS has no MSG_NOSIGNAL)
 }
 
 int main(int argc, char **argv) {

@@ -225,7 +225,7 @@ bool Game::get_end() const {
 }
 
 int Game::ms_until_next_tick() const {
-	auto left = (this->last_tick + this->tick_interval) - std::chrono::high_resolution_clock::now();
+	auto left = (this->last_tick + this->tick_interval) - std::chrono::system_clock::now();
 	auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(left).count();
 	return ms > 0 ? (int)ms : 0;
 }
@@ -233,7 +233,7 @@ int Game::ms_until_next_tick() const {
 void Game::run_tick() {
 	static uint8_t ticks_count = 0;
 
-	now = std::chrono::high_resolution_clock::now();
+	now = std::chrono::system_clock::now();
     auto elapsed = now - last_tick;
 	if (elapsed >= tick_interval) { //enough time has passed, run tick logic
     	if (++ticks_count == FOOD_SPAWN_RATE) { ticks_count = 0, gen_map_resources(); }

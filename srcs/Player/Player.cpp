@@ -238,7 +238,7 @@ int Player::get_id() const {
 }
 
 bool Player::is_hatched() const {
-	auto now = std::chrono::high_resolution_clock::now();
+	auto now = std::chrono::system_clock::now();
 	return (now - egg_creation >= EGG_HATCH_TICKS * game_ptr->get_tick_interval());
 }
 
