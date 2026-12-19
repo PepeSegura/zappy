@@ -47,6 +47,13 @@ fclean: clean
 re:: fclean
 re:: $(NAME)
 
+# Live view of a running game through the graphic protocol: make monitor [HOST=...] [PORT=...]
+HOST ?= 127.0.0.1
+PORT ?= 4242
+
+monitor:
+	@python3 tools/zappy_monitor.py -h "$(HOST)" -p "$(PORT)"
+
 # ---------------------------------------------------------------- tests
 TEST_NAME		:= unit_tests
 TEST_DIR		:= tests/unit/
@@ -91,7 +98,7 @@ test: $(NAME) $(TEST_NAME)
 tclean:
 	@$(RM) $(TEST_BUILD_DIR) $(TEST_NAME) test-results
 
-.PHONY: all clean fclean re unit integration list test tclean
+.PHONY: all clean fclean re monitor unit integration list test tclean
 
 -include $(DEPS)
 -include $(TEST_OBJS:.o=.d)

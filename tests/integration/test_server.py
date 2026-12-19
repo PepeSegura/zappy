@@ -1052,6 +1052,24 @@ def many_clients(srv):
 
 # ---- command line -----------------------------------------------------------------
 
+@test(dict(clients=3))
+def monitor_shows_teams_levels_inventories(srv):
+    """tools/zappy_monitor.py (graphic protocol) lists every team with its players."""
+    a1, a2, b1 = player(srv, "A"), player(srv, "A"), player(srv, "B")
+    time.sleep(0.2)
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "zappy_monitor.py"), "-p", str(srv.port), "--once"],
+                       capture_output=True, text=True, timeout=15)
+    out = r.stdout
+    check(r.returncode == 0, f"monitor exit code {r.returncode}: {r.stderr[-300:]}")
+    check(re.search(r"TEAM A\s+2/2", out), "monitor does not show 'TEAM A 2/2':\n" + out)
+    check(re.search(r"TEAM B\s+1/1", out), "monitor does not show 'TEAM B 1/1':\n" + out)
+    rows = re.findall(r"^\s+#\d+\s+(\d+)((?:\s+\d+){7})\s+\(\d+,\d+\)", out, re.M)
+    check(len(rows) == 3, "expected 3 player rows (level + 7 inventory numbers):\n" + out)
+    check(all(lvl == "1" for lvl, _ in rows), "every player should be level 1:\n" + out)
+    for c in (a1, a2, b1):
+        c.close()
+
+
 def run_server_args(args, timeout=3):
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
     try:
