@@ -121,10 +121,19 @@ class Server:
         return None
 
     def cpu_seconds(self):
-        with open(f"/proc/{self.proc.pid}/stat") as f:
-            fields = f.read().rsplit(")", 1)[1].split()
-        ticks = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-        return (int(fields[11]) + int(fields[12])) / ticks
+        # /proc is Linux-only; `ps -o time=` works on Linux and macOS ([[dd-]hh:]mm:ss[.cc])
+        if os.path.exists(f"/proc/{self.proc.pid}/stat"):
+            with open(f"/proc/{self.proc.pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            ticks = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+            return (int(fields[11]) + int(fields[12])) / ticks
+        out = subprocess.run(["ps", "-o", "time=", "-p", str(self.proc.pid)],
+                             capture_output=True, text=True).stdout.strip()
+        days, _, clock = out.rpartition("-")
+        seconds = 0.0
+        for part in clock.split(":"):
+            seconds = seconds * 60 + float(part)
+        return seconds + (int(days) * 86400 if days else 0)
 
     def admin(self, line):
         self.proc.stdin.write((line + "\n").encode())
