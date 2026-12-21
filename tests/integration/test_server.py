@@ -121,10 +121,19 @@ class Server:
         return None
 
     def cpu_seconds(self):
-        with open(f"/proc/{self.proc.pid}/stat") as f:
-            fields = f.read().rsplit(")", 1)[1].split()
-        ticks = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
-        return (int(fields[11]) + int(fields[12])) / ticks
+        # /proc is Linux-only; `ps -o time=` works on Linux and macOS ([[dd-]hh:]mm:ss[.cc])
+        if os.path.exists(f"/proc/{self.proc.pid}/stat"):
+            with open(f"/proc/{self.proc.pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            ticks = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+            return (int(fields[11]) + int(fields[12])) / ticks
+        out = subprocess.run(["ps", "-o", "time=", "-p", str(self.proc.pid)],
+                             capture_output=True, text=True).stdout.strip()
+        days, _, clock = out.rpartition("-")
+        seconds = 0.0
+        for part in clock.split(":"):
+            seconds = seconds * 60 + float(part)
+        return seconds + (int(days) * 86400 if days else 0)
 
     def admin(self, line):
         self.proc.stdin.write((line + "\n").encode())
@@ -1051,6 +1060,24 @@ def many_clients(srv):
 
 
 # ---- command line -----------------------------------------------------------------
+
+@test(dict(clients=3))
+def monitor_shows_teams_levels_inventories(srv):
+    """tools/zappy_monitor.py (graphic protocol) lists every team with its players."""
+    a1, a2, b1 = player(srv, "A"), player(srv, "A"), player(srv, "B")
+    time.sleep(0.2)
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "zappy_monitor.py"), "-p", str(srv.port), "--once"],
+                       capture_output=True, text=True, timeout=15)
+    out = r.stdout
+    check(r.returncode == 0, f"monitor exit code {r.returncode}: {r.stderr[-300:]}")
+    check(re.search(r"TEAM A\s+2/2", out), "monitor does not show 'TEAM A 2/2':\n" + out)
+    check(re.search(r"TEAM B\s+1/1", out), "monitor does not show 'TEAM B 1/1':\n" + out)
+    rows = re.findall(r"^\s+#\d+\s+(\d+)((?:\s+\d+){7})\s+\(\d+,\d+\)", out, re.M)
+    check(len(rows) == 3, "expected 3 player rows (level + 7 inventory numbers):\n" + out)
+    check(all(lvl == "1" for lvl, _ in rows), "every player should be level 1:\n" + out)
+    for c in (a1, a2, b1):
+        c.close()
+
 
 def run_server_args(args, timeout=3):
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")

@@ -20,6 +20,11 @@
 # include "Game.hpp"
 # include "Messages.hpp"
 
+// macOS has no MSG_NOSIGNAL: SIGPIPE is ignored in main() instead
+# ifndef MSG_NOSIGNAL
+#  define MSG_NOSIGNAL 0
+# endif
+
 # define MAX_CLIENTS 1024
 # define SEND_CHUNK 4096 // max bytes per send(): a blocking send this small does not block after POLLOUT
 

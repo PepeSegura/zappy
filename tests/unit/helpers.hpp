@@ -51,7 +51,7 @@ inline std::unique_ptr<Game> make_game(int width, int height, std::vector<std::s
 
 	Parser parser((int)args.size(), argv.data());
 	auto game = std::make_unique<Game>(&parser);
-	game->now = std::chrono::high_resolution_clock::now();
+	game->now = std::chrono::system_clock::now();
 	game->last_tick = game->now;
 	return game;
 }

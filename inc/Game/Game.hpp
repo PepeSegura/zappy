@@ -33,7 +33,7 @@ class Game
 		bool								end;
 
 		std::chrono::nanoseconds						tick_interval;
-		std::chrono::high_resolution_clock::time_point	last_tick, now;
+		std::chrono::system_clock::time_point	last_tick, now;
 
 		std::map<Command, int64_t>			action_time_table;
 		std::map<int, Incantation_Reqs>		incantation_lvl_reqs;

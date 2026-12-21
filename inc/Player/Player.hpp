@@ -15,7 +15,7 @@ class Game;
 class Inventory;
 class Incantation;
 
-typedef std::chrono::high_resolution_clock::time_point timePoint;
+typedef std::chrono::system_clock::time_point timePoint;
 
 # define FOOD_TICKS 126
 # define EGG_HATCH_TICKS 600
